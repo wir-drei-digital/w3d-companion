@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wirdrei.digital/schema/icm.schema.json",
+  "title": "icm.toml",
+  "description": "The manifest of an ICM: which CLIs belong to it. Unknown fields are allowed by the tool (they become hints), so additionalProperties stays open.",
+  "type": "object",
+  "required": ["schema", "icm"],
+  "properties": {
+    "schema": { "type": "integer", "const": 1 },
+    "icm": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/tool" }
+    }
+  },
+  "$defs": {
+    "plainName": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$", "not": { "enum": [".", ".."] } },
+    "configKey": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "description": "The name of a setting of the CLI: config set <key>." },
+    "configValue": { "type": "string", "maxLength": 2048, "pattern": "^(?!-)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$", "description": "One line without control characters, not starting with -; goes to the CLI as one argument: config set <key> <value>." },
+    "tool": {
+      "type": "object",
+      "required": ["bin", "source"],
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "bin": { "allOf": [{ "$ref": "#/$defs/plainName" }, { "not": { "pattern": "^[Ww]3[Dd](\\.[Ee][Xx][Ee])?$" } }], "description": "Name of the program, never w3d itself. On Windows the tool appends .exe." },
+        "version": { "type": "string", "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+", "description": "The version this ICM is tested with. Without it, the newest release is the target." },
+        "source": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["type", "repo"],
+              "properties": {
+                "type": { "const": "github-release" },
+                "repo": { "type": "string", "pattern": "^wir-drei-digital/[A-Za-z0-9._-]+$", "description": "Only the owner wir-drei-digital is accepted." },
+                "project": { "$ref": "#/$defs/plainName", "description": "Name in the release files, if it differs from bin." }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["type"],
+              "properties": { "type": { "const": "icm" } }
+            }
+          ]
+        },
+        "auth": {
+          "description": "The commands are fixed: <bin> auth status, auth login, auth logout and config set <key>. A manifest names no command; status, login, logout and set are no longer read (they become a hint).",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["type"],
+              "properties": { "type": { "const": "browser" } }
+            },
+            {
+              "type": "object",
+              "required": ["type", "key"],
+              "properties": {
+                "type": { "const": "key" },
+                "field": { "type": "string", "description": "Label of the field in the window." },
+                "key": { "$ref": "#/$defs/configKey", "description": "The setting that takes the key: config set <key>, the key on standard input." }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["type"],
+              "properties": { "type": { "const": "none" } }
+            }
+          ]
+        },
+        "configure": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/configKey" },
+          "additionalProperties": { "$ref": "#/$defs/configValue" },
+          "description": "Settings without a secret, applied after install in the order written: config set <key> <value>, the value as one argument."
+        }
+      }
+    }
+  }
+}

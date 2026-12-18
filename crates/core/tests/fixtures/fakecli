@@ -1,0 +1,77 @@
+#!/bin/sh
+# A stand-in for one of our CLIs in tests. It answers from files next to
+# itself, so each test sets up exactly what it needs:
+#   <me>.version        first line of `version` (default: "fakecli 0.1.0")
+#   <me>.auth           output of `auth status` (default: {"signed_in":false})
+#   <me>.auth-exit      exit code of `auth status` (default: 0)
+#   <me>.reject         if present, a key on stdin is refused, echoing it back
+#   <me>.configure-fail if present, `config set <k>` of a setting fails
+#   <me>.sleep-version  seconds `version` hangs first
+#   <me>.sleep-status   seconds `auth status` hangs first
+#   <me>.sleep-login    seconds `auth login` hangs first
+# It writes:
+#   <me>.args           one line per call with its arguments
+#   <me>.stdin          the key it was given on standard input
+#   <me>.config         one line <key>=<value> per setting
+# `config set <key> <value>` takes a setting as an argument, like our CLIs;
+# `config set <key>` reads a key of a sign-in (api-key, access-token,
+# service-account-key) from standard input.
+me="$0"
+printf '%s\n' "$*" >> "$me.args"
+if [ "$1" = version ] && [ -f "$me.sleep-version" ]; then sleep "$(cat "$me.sleep-version")"; fi
+if [ "$2" = status ] && [ -f "$me.sleep-status" ]; then sleep "$(cat "$me.sleep-status")"; fi
+if [ "$2" = login ] && [ -f "$me.sleep-login" ]; then sleep "$(cat "$me.sleep-login")"; fi
+case "$1" in
+version)
+  if [ -f "$me.version" ]; then cat "$me.version"; else echo "fakecli 0.1.0"; fi
+  exit 0
+  ;;
+auth)
+  case "$2" in
+  status)
+    if [ -f "$me.auth" ]; then cat "$me.auth"; else echo '{"signed_in":false}'; fi
+    if [ -f "$me.auth-exit" ]; then exit "$(cat "$me.auth-exit")"; fi
+    exit 0
+    ;;
+  login)
+    echo "Open https://login.example/device and enter ABCD-EFGH"
+    echo '{"signed_in":true}' > "$me.auth"
+    exit 0
+    ;;
+  logout)
+    echo '{"signed_in":false}' > "$me.auth"
+    echo "signed out"
+    exit 0
+    ;;
+  esac
+  ;;
+config)
+  if [ "$2" = "set" ] && [ $# -eq 4 ]; then
+    if [ -f "$me.configure-fail" ]; then
+      echo "cannot set $3" >&2
+      exit 1
+    fi
+    printf '%s=%s\n' "$3" "$4" >> "$me.config"
+    echo "set $3"
+    exit 0
+  fi
+  if [ "$2" = "set" ] && [ $# -eq 3 ]; then
+    read -r value
+    case "$3" in
+    api-key|access-token|service-account-key)
+      if [ -f "$me.reject" ]; then
+        echo "invalid key: $value" >&2
+        echo "rejected $value"
+        exit 1
+      fi
+      printf '%s' "$value" > "$me.stdin"
+      echo '{"mode":"pat","missing":[]}' > "$me.auth"
+      echo "saved"
+      exit 0
+      ;;
+    esac
+  fi
+  ;;
+esac
+echo "unknown command: $*" >&2
+exit 2

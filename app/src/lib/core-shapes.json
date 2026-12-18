@@ -1,0 +1,369 @@
+{
+  "auth_done": {
+    "output": "",
+    "status": {
+      "auth": {
+        "state": "signed_in"
+      },
+      "description": "Beschreibung",
+      "hints": [
+        {
+          "code": "icm_auth",
+          "message": "Die Anmeldung prüft das ICM selbst."
+        }
+      ],
+      "id": "missing",
+      "install": {
+        "state": "missing"
+      },
+      "login": {
+        "kind": "browser"
+      },
+      "target": "0.2.0",
+      "title": "missing",
+      "update_waits": false
+    }
+  },
+  "browser_start": {
+    "manual_url": "https://muster.wirdrei.cloud/connect/device?port=51234",
+    "origin": "https://muster.wirdrei.cloud",
+    "port": 51234
+  },
+  "cloud_icms": {
+    "hints": [
+      {
+        "code": "cloud_icms",
+        "message": "Die Liste braucht ein Token."
+      }
+    ],
+    "icms": [
+      {
+        "id": "1",
+        "name": "Muster Bau",
+        "remote_url": "https://git.muster.ch/muster/muster-bau.git"
+      }
+    ]
+  },
+  "cloud_status": [
+    {
+      "state": "not_connected"
+    },
+    {
+      "credential": "app",
+      "device": {
+        "id": "dev_1",
+        "kind": "desktop",
+        "name": "annas-macbook"
+      },
+      "origin": "https://muster.wirdrei.cloud",
+      "person": {
+        "email": "anna@muster.ch",
+        "name": "Anna Muster"
+      },
+      "state": "connected"
+    },
+    {
+      "origin": "https://muster.wirdrei.cloud",
+      "reason": "getrennt",
+      "state": "revoked"
+    },
+    {
+      "origin": "https://muster.wirdrei.cloud",
+      "reason": "abgelaufen",
+      "state": "expired"
+    },
+    {
+      "origin": "https://muster.wirdrei.cloud",
+      "reason": "kein Netz",
+      "state": "unreachable"
+    }
+  ],
+  "command_error": {
+    "code": "failed",
+    "message": "kaputt"
+  },
+  "device_start": {
+    "expires_in": 600,
+    "interval": 5,
+    "origin": "https://muster.wirdrei.cloud",
+    "user_code": "WXYZ-2345",
+    "verify_url": "https://muster.wirdrei.cloud/connect/device"
+  },
+  "disconnected": {
+    "note": "nicht erreichbar",
+    "signed_out": false
+  },
+  "done": {
+    "hints": [],
+    "message": "installiert",
+    "status": {
+      "auth": {
+        "state": "signed_out"
+      },
+      "description": "Beschreibung",
+      "hints": [
+        {
+          "code": "icm_auth",
+          "message": "Die Anmeldung prüft das ICM selbst."
+        }
+      ],
+      "id": "installed",
+      "install": {
+        "path": "/home/anna/.icm/bin/x",
+        "state": "installed",
+        "version": "0.1.0"
+      },
+      "login": {
+        "field": "API-Schlüssel",
+        "kind": "key"
+      },
+      "target": "0.2.0",
+      "title": "installed",
+      "update_waits": false
+    }
+  },
+  "fetch_line": {
+    "id": "icm_1",
+    "line": "Cloning into 'muster-bau'..."
+  },
+  "item_view": [
+    {
+      "done": {
+        "hints": [],
+        "message": "installiert",
+        "status": {
+          "auth": {
+            "state": "signed_out"
+          },
+          "description": "Beschreibung",
+          "hints": [
+            {
+              "code": "icm_auth",
+              "message": "Die Anmeldung prüft das ICM selbst."
+            }
+          ],
+          "id": "installed",
+          "install": {
+            "path": "/home/anna/.icm/bin/x",
+            "state": "installed",
+            "version": "0.1.0"
+          },
+          "login": {
+            "field": "API-Schlüssel",
+            "kind": "key"
+          },
+          "target": "0.2.0",
+          "title": "installed",
+          "update_waits": false
+        }
+      },
+      "error": null,
+      "id": "a"
+    },
+    {
+      "done": null,
+      "error": "kaputt",
+      "id": "b"
+    }
+  ],
+  "login_line": {
+    "id": "m365",
+    "line": "https://login.example/device"
+  },
+  "poll": [
+    {
+      "interval": 5,
+      "state": "waiting"
+    },
+    {
+      "credential": "runner",
+      "origin": "https://muster.wirdrei.cloud",
+      "state": "connected"
+    },
+    {
+      "state": "expired"
+    }
+  ],
+  "status": {
+    "cloud": "https://muster.wirdrei.cloud",
+    "hints": [
+      {
+        "code": "config_broken",
+        "message": "Die Einstellungen waren kaputt."
+      }
+    ],
+    "icm": {
+      "manifest": "/home/anna/muster-bau/icm.toml",
+      "name": "Muster Bau",
+      "path": "/home/anna/muster-bau",
+      "version": "1.2.0"
+    },
+    "tools": [
+      {
+        "auth": {
+          "state": "signed_in"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "missing",
+        "install": {
+          "state": "missing"
+        },
+        "login": {
+          "kind": "browser"
+        },
+        "target": "0.2.0",
+        "title": "missing",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "state": "signed_out"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "installed",
+        "install": {
+          "path": "/home/anna/.icm/bin/x",
+          "state": "installed",
+          "version": "0.1.0"
+        },
+        "login": {
+          "field": "API-Schlüssel",
+          "kind": "key"
+        },
+        "target": "0.2.0",
+        "title": "installed",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "state": "not_needed"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "elsewhere",
+        "install": {
+          "path": "/home/anna/.icm/bin/x",
+          "state": "elsewhere",
+          "version": "0.1.0"
+        },
+        "login": {
+          "kind": "nothing"
+        },
+        "target": "0.2.0",
+        "title": "elsewhere",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "reason": "kein JSON",
+          "state": "unknown"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "update_available",
+        "install": {
+          "path": "/home/anna/.icm/bin/x",
+          "state": "update_available",
+          "version": "0.1.0"
+        },
+        "login": {
+          "kind": "browser"
+        },
+        "target": "0.2.0",
+        "title": "update_available",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "state": "signed_in"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "newer_than_pinned",
+        "install": {
+          "path": "/home/anna/.icm/bin/x",
+          "state": "newer_than_pinned",
+          "version": "0.3.0"
+        },
+        "login": {
+          "kind": "browser"
+        },
+        "target": "0.2.0",
+        "title": "newer_than_pinned",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "state": "not_needed"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "managed_by_icm",
+        "install": {
+          "state": "managed_by_icm"
+        },
+        "login": {
+          "kind": "nothing"
+        },
+        "target": "0.2.0",
+        "title": "managed_by_icm",
+        "update_waits": false
+      },
+      {
+        "auth": {
+          "state": "not_needed"
+        },
+        "description": "Beschreibung",
+        "hints": [
+          {
+            "code": "icm_auth",
+            "message": "Die Anmeldung prüft das ICM selbst."
+          }
+        ],
+        "id": "unreadable",
+        "install": {
+          "reason": "Es fehlt «bin».",
+          "state": "unreadable"
+        },
+        "login": {
+          "kind": "nothing"
+        },
+        "target": "0.2.0",
+        "title": "unreadable",
+        "update_waits": false
+      }
+    ]
+  }
+}

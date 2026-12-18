@@ -1,0 +1,8 @@
+target/
+app/node_modules/
+app/dist/
+app/dist-screens/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/src-tauri/binaries/
+app/.playwright/

@@ -1,0 +1,474 @@
+//! Fetching an ICM: the Hub names the candidates (`GET /api/icms`), the
+//! system's git clones from the ICM's own remote. Git is always a fake here.
+mod common;
+
+use common::*;
+use std::path::PathBuf;
+use w3d_core::cloud::Poll;
+use w3d_core::fetch::{check_remote, folder_name, FetchOptions, Target};
+use w3d_core::ports::{Command, Output};
+
+const HUB: &str = "https://muster.wirdrei.cloud";
+const REMOTE: &str = "https://git.muster.ch/muster/muster-bau.git";
+
+/// Connected, with a token of the person and this list of ICMs.
+fn connected_with(world: &World, list: &str) {
+    world.http.post(
+        &format!("{HUB}/api/auth/device/start"),
+        reply(
+            200,
+            r#"{"user_code":"ABCD-EFGH","device_code":"dev-123","expires_in":600,"interval":5}"#,
+        ),
+    );
+    world.http.post(
+        &format!("{HUB}/api/auth/device/poll"),
+        reply(200, r#"{"access_token":"at","refresh_token":"r1"}"#),
+    );
+    let app = world.app();
+    app.cloud_connect(HUB).unwrap();
+    assert!(matches!(app.cloud_poll().unwrap(), Poll::Connected { .. }));
+    world.http.post(
+        &format!("{HUB}/api/auth/refresh"),
+        reply(200, r#"{"access_token":"at","refresh_token":"r2"}"#),
+    );
+    world
+        .http
+        .get(&format!("{HUB}/api/icms"), reply(200, list.to_string()));
+}
+
+fn list_with(remote: &str) -> String {
+    format!(
+        r#"{{"data":[{{"id":"icm_1","type":"icm","attributes":{{"name":"Muster Bau","remote_url":"{remote}"}}}}]}}"#
+    )
+}
+
+/// A fake `git` in a folder on the path of the fake environment.
+fn put_git(world: &World) -> PathBuf {
+    let dir = world.dir.path().join("tools");
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = dir.join("git");
+    std::fs::write(&git, "fake").unwrap();
+    world.env.path.lock().unwrap().push(dir);
+    git
+}
+
+fn ok() -> Output {
+    Output {
+        code: Some(0),
+        stdout: String::new(),
+        stderr: "Cloning into 'x'...\n".into(),
+    }
+}
+
+fn failed(stderr: &str) -> Output {
+    Output {
+        code: Some(128),
+        stdout: String::new(),
+        stderr: stderr.into(),
+    }
+}
+
+/// The folder git was asked to clone into (the last argument).
+fn target_of(command: &Command) -> PathBuf {
+    PathBuf::from(command.args.last().unwrap())
+}
+
+/// A git that clones an ICM: the folder with an `icm.toml`.
+fn cloning_git() -> FnRunner {
+    FnRunner::new(|command| {
+        let folder = target_of(command);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("icm.toml"),
+            "schema = 1\n[icm]\nname = \"Muster Bau\"\n",
+        )
+        .unwrap();
+        Ok(ok())
+    })
+}
+
+/// A git that leaves half a clone behind and fails with `stderr`.
+fn half_git(stderr: &'static str) -> FnRunner {
+    FnRunner::new(move |command| {
+        let folder = target_of(command);
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(folder.join(".git/HEAD"), "ref").unwrap();
+        Ok(failed(stderr))
+    })
+}
+
+fn target(world: &World) -> PathBuf {
+    world.dir.path().join("work").join("muster-bau")
+}
+
+fn quiet() -> FetchOptions {
+    FetchOptions::default()
+}
+
+#[test]
+fn the_list_of_the_cloud_names_the_remote_of_each_icm() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    let list = world.app().cloud_icms().unwrap();
+    assert_eq!(list.icms.len(), 1);
+    assert_eq!(list.icms[0].name, "Muster Bau");
+    assert_eq!(list.icms[0].remote_url.as_deref(), Some(REMOTE));
+}
+
+#[test]
+fn fetch_runs_git_clone_without_a_shell_with_the_remote_after_double_dash() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    let git = put_git(&world);
+    let runner = cloning_git();
+    let app = world.app_with(runner.clone());
+    let folder = target(&world);
+    let icm = app
+        .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+        .unwrap();
+    assert_eq!(icm.name, "Muster Bau");
+
+    let commands = runner.commands.lock().unwrap().clone();
+    assert_eq!(commands.len(), 1);
+    let clone = &commands[0];
+    assert_eq!(clone.program, git);
+    assert_eq!(
+        clone.args,
+        [
+            "clone".to_string(),
+            "--".into(),
+            REMOTE.into(),
+            folder.display().to_string()
+        ]
+    );
+    assert!(clone.stdin.is_none());
+    // From the window git never waits for a prompt on a terminal.
+    assert!(clone
+        .env
+        .contains(&("GIT_TERMINAL_PROMPT".to_string(), "0".to_string())));
+
+    // The folder is now the ICM of the app, as if the person had chosen it.
+    let (current, _) = app.current().unwrap();
+    assert_eq!(current.path, std::fs::canonicalize(&folder).unwrap());
+}
+
+#[test]
+fn from_a_terminal_git_may_ask_there() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let runner = cloning_git();
+    let options = FetchOptions {
+        interactive: true,
+        ..FetchOptions::default()
+    };
+    world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Folder(target(&world)), options)
+        .unwrap();
+    let commands = runner.commands.lock().unwrap().clone();
+    assert!(commands[0]
+        .env
+        .iter()
+        .all(|(name, _)| name != "GIT_TERMINAL_PROMPT"));
+}
+
+#[test]
+fn the_id_of_the_cloud_names_the_icm_too() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let app = world.app_with(cloning_git());
+    app.cloud_fetch("icm_1", Target::Folder(target(&world)), quiet())
+        .unwrap();
+}
+
+#[test]
+fn inside_a_folder_the_icm_gets_a_folder_named_after_it() {
+    assert_eq!(folder_name("Muster Bau"), "muster-bau");
+    assert_eq!(folder_name("Müller & Söhne AG"), "mueller-soehne-ag");
+    assert_eq!(folder_name("../.."), "icm");
+    assert_eq!(folder_name("  "), "icm");
+
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let place = world.dir.path().join("Dokumente");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("notiz.txt"), "bleibt").unwrap();
+    let runner = cloning_git();
+    let icm = world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Inside(place.clone()), quiet())
+        .unwrap();
+    assert_eq!(
+        icm.path,
+        std::fs::canonicalize(place.join("muster-bau")).unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(place.join("notiz.txt")).unwrap(),
+        "bleibt"
+    );
+}
+
+#[test]
+fn an_icm_the_cloud_does_not_name_is_refused_without_git() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let runner = cloning_git();
+    let error = world
+        .app_with(runner.clone())
+        .cloud_fetch("Fremd", Target::Folder(target(&world)), quiet())
+        .unwrap_err();
+    assert!(error.to_string().contains("«Fremd»"), "{error}");
+    assert!(runner.commands.lock().unwrap().is_empty());
+    assert!(!target(&world).exists());
+}
+
+#[test]
+fn without_the_list_of_the_cloud_nothing_is_fetched() {
+    let world = World::new();
+    put_git(&world);
+    let runner = cloning_git();
+    let error = world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("nicht mit einer Cloud"),
+        "{error}"
+    );
+    assert!(runner.commands.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_a_plain_https_remote_counts() {
+    assert!(check_remote(REMOTE).is_ok());
+    for bad in [
+        "http://git.muster.ch/muster/muster-bau.git",
+        "ssh://git@git.muster.ch/muster/muster-bau.git",
+        "git@git.muster.ch:muster/muster-bau.git",
+        "file:///tmp/muster-bau.git",
+        "ext::sh -c touch% /tmp/x",
+        "--upload-pack=touch /tmp/x",
+        "-https://git.muster.ch/x.git",
+        "https://anna:geheim@git.muster.ch/muster/muster-bau.git",
+        "https://git.muster.ch/muster/muster-bau.git?x=1",
+        "https:///muster-bau.git",
+        "",
+    ] {
+        assert!(check_remote(bad).is_err(), "{bad}");
+    }
+    let refused = check_remote("https://anna:geheim@git.muster.ch/x.git").unwrap_err();
+    assert!(!refused.contains("geheim"), "{refused}");
+}
+
+#[test]
+fn a_remote_from_the_list_that_is_not_https_is_refused_without_git() {
+    for remote in [
+        "http://git.muster.ch/muster/muster-bau.git",
+        "ext::sh -c touch% /tmp/x",
+        "--upload-pack=touch /tmp/x",
+    ] {
+        let world = World::new();
+        connected_with(&world, &list_with(remote));
+        put_git(&world);
+        let runner = cloning_git();
+        let error = world
+            .app_with(runner.clone())
+            .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+            .unwrap_err();
+        assert!(error.to_string().contains("https"), "{error}");
+        assert!(runner.commands.lock().unwrap().is_empty(), "{remote}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_not_empty_is_refused_and_left_as_it_is() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let folder = target(&world);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("brief.txt"), "meins").unwrap();
+    let runner = cloning_git();
+    let error = world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+        .unwrap_err();
+    assert!(error.to_string().contains("nicht leer"), "{error}");
+    assert!(runner.commands.lock().unwrap().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("brief.txt")).unwrap(),
+        "meins"
+    );
+
+    // A file in place of the folder is refused too.
+    let file = world.dir.path().join("datei");
+    std::fs::write(&file, "x").unwrap();
+    assert!(world
+        .app_with(cloning_git())
+        .cloud_fetch("Muster Bau", Target::Folder(file.clone()), quiet())
+        .is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
+}
+
+#[test]
+fn without_git_the_person_learns_it_and_nothing_is_created() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    let runner = cloning_git();
+    let error = world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+        .unwrap_err();
+    assert!(error.to_string().contains("fehlt git"), "{error}");
+    assert!(runner.commands.lock().unwrap().is_empty());
+    assert!(!target(&world).exists());
+}
+
+#[test]
+fn a_git_that_does_not_start_or_is_only_the_stub_of_the_mac_counts_as_missing() {
+    for answer in [
+        Err("No such file or directory".to_string()),
+        Ok(failed(
+            "xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n",
+        )),
+    ] {
+        let world = World::new();
+        connected_with(&world, &list_with(REMOTE));
+        put_git(&world);
+        let error = world
+            .app_with(FnRunner::new(move |_| answer.clone()))
+            .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+            .unwrap_err();
+        assert!(error.to_string().contains("fehlt git"), "{error}");
+        assert!(!target(&world).exists());
+    }
+}
+
+fn fetch_failing(stderr: &'static str, existing_empty: bool) -> (World, PathBuf, String) {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let folder = target(&world);
+    if existing_empty {
+        std::fs::create_dir_all(&folder).unwrap();
+    }
+    let error = world
+        .app_with(half_git(stderr))
+        .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+        .unwrap_err()
+        .to_string();
+    (world, folder, error)
+}
+
+#[test]
+fn a_failed_clone_leaves_no_half_folder_behind() {
+    let (_world, folder, error) = fetch_failing(
+        "fatal: unable to access 'x': Could not resolve host: git.muster.ch\n",
+        false,
+    );
+    assert!(!folder.exists(), "the half clone is gone");
+    assert!(error.contains("git.muster.ch"), "{error}");
+    assert!(error.contains("nicht erreichbar"), "{error}");
+
+    // A folder that was there and empty stays, empty again.
+    let (_world, folder, _) = fetch_failing("fatal: something else\n", true);
+    assert!(folder.is_dir());
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+}
+
+#[test]
+fn a_refused_sign_in_at_the_git_host_says_so() {
+    for stderr in [
+        "fatal: could not read Username for 'https://git.muster.ch': terminal prompts disabled\n",
+        "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://git.muster.ch/muster/muster-bau.git/'\n",
+    ] {
+        let (_world, folder, error) = fetch_failing(stderr, false);
+        assert!(error.contains("Anmeldung bei git.muster.ch"), "{error}");
+        assert!(!folder.exists());
+    }
+}
+
+#[test]
+fn no_access_to_the_icm_says_so() {
+    for stderr in [
+        "remote: Repository not found.\nfatal: repository 'https://git.muster.ch/muster/muster-bau.git/' not found\n",
+        "fatal: unable to access 'https://git.muster.ch/muster/muster-bau.git/': The requested URL returned error: 403\n",
+    ] {
+        let (_world, folder, error) = fetch_failing(stderr, false);
+        assert!(error.contains("keinen Zugang"), "{error}");
+        assert!(error.contains("«Muster Bau»"), "{error}");
+        assert!(!folder.exists());
+    }
+}
+
+#[test]
+fn a_cancelled_clone_is_stopped_and_cleaned_up() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let folder = target(&world);
+    // The runner stops git once the switch is set, as the real one does.
+    let runner = FnRunner::new(|command: &Command| {
+        let folder = target_of(command);
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let cancel = command.cancel.as_ref().expect("a clone can be cancelled");
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err("git wurde abgebrochen.".into())
+    });
+    let error = world
+        .app_with(runner)
+        .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+        .unwrap_err();
+    assert!(error.to_string().contains("abgebrochen"), "{error}");
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_clone_without_an_icm_toml_stays_and_says_what_is_missing() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let folder = target(&world);
+    let runner = FnRunner::new(|command: &Command| {
+        std::fs::create_dir_all(target_of(command)).unwrap();
+        Ok(ok())
+    });
+    let error = world
+        .app_with(runner)
+        .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+        .unwrap_err();
+    assert!(error.to_string().contains("icm.toml"), "{error}");
+    assert!(folder.is_dir(), "a good clone is not thrown away");
+}
+
+#[test]
+fn the_lines_of_git_reach_the_sink() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    put_git(&world);
+    let runner = cloning_git();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = lines.clone();
+    let options = FetchOptions {
+        on_line: Some(w3d_core::ports::LineSink::new(move |l| {
+            seen.lock().unwrap().push(l.to_string())
+        })),
+        ..FetchOptions::default()
+    };
+    world
+        .app_with(runner.clone())
+        .cloud_fetch("Muster Bau", Target::Folder(target(&world)), options)
+        .unwrap();
+    let command = runner.commands.lock().unwrap()[0].clone();
+    assert!(command.stream);
+    assert!(command.on_line.is_some());
+    command
+        .on_line
+        .unwrap()
+        .send("Cloning into 'muster-bau'...");
+    assert_eq!(lines.lock().unwrap().len(), 1);
+}

@@ -1,0 +1,491 @@
+//! Fakes of the ports for the tests: a temporary home, scripted HTTP, a
+//! recording runner over `fixtures/fakecli`, an in-memory keychain.
+#![allow(dead_code)]
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use w3d_core::ports::{
+    Browser, Command, Env, Http, HttpRequest, HttpResponse, Method, Os, Output, Runner, Secret,
+    Secrets,
+};
+use w3d_core::real::ProcessRunner;
+use w3d_core::App;
+
+pub const FAKECLI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fakecli");
+
+#[derive(Clone)]
+pub struct FakeEnv {
+    pub home: PathBuf,
+    pub os: Os,
+    pub arch: String,
+    pub path: Arc<Mutex<Vec<PathBuf>>>,
+    pub now: Arc<AtomicU64>,
+    pub user_path: Arc<Mutex<Vec<String>>>,
+    pub host: Arc<Mutex<Option<String>>>,
+}
+
+impl FakeEnv {
+    pub fn new(home: &Path) -> Self {
+        FakeEnv {
+            home: home.to_path_buf(),
+            os: Os::Mac,
+            arch: "arm64".into(),
+            path: Arc::new(Mutex::new(Vec::new())),
+            now: Arc::new(AtomicU64::new(1_800_000_000)),
+            user_path: Arc::new(Mutex::new(Vec::new())),
+            host: Arc::new(Mutex::new(Some("annas-macbook.local".into()))),
+        }
+    }
+
+    pub fn advance(&self, seconds: u64) {
+        self.now.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub fn bin_dir(&self) -> PathBuf {
+        self.home.join(".icm").join("bin")
+    }
+}
+
+impl Env for FakeEnv {
+    fn home(&self) -> PathBuf {
+        self.home.clone()
+    }
+    fn config_dir(&self) -> PathBuf {
+        self.home.join("config")
+    }
+    fn os(&self) -> Os {
+        self.os
+    }
+    fn arch(&self) -> String {
+        self.arch.clone()
+    }
+    fn path(&self) -> Vec<PathBuf> {
+        self.path.lock().unwrap().clone()
+    }
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+    fn shell_profile(&self) -> Option<PathBuf> {
+        Some(self.home.join(".zprofile"))
+    }
+    fn user_path(&self) -> Result<Vec<String>, String> {
+        Ok(self.user_path.lock().unwrap().clone())
+    }
+    fn set_user_path(&self, entries: &[String]) -> Result<(), String> {
+        *self.user_path.lock().unwrap() = entries.to_vec();
+        Ok(())
+    }
+    fn host_name(&self) -> Option<String> {
+        self.host.lock().unwrap().clone()
+    }
+}
+
+/// Records each address it is asked to open and opens nothing. With `fail`
+/// set, it answers like a system without a browser.
+#[derive(Clone, Default)]
+pub struct FakeBrowser {
+    pub opened: Arc<Mutex<Vec<String>>>,
+    pub fail: Arc<Mutex<bool>>,
+}
+
+impl FakeBrowser {
+    pub fn last(&self) -> Option<String> {
+        self.opened.lock().unwrap().last().cloned()
+    }
+}
+
+impl Browser for FakeBrowser {
+    fn open(&self, url: &str) -> Result<(), String> {
+        self.opened.lock().unwrap().push(url.to_string());
+        if *self.fail.lock().unwrap() {
+            return Err("kein Browser".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub enum Reply {
+    Ok {
+        status: u16,
+        location: Option<String>,
+        body: Vec<u8>,
+    },
+    /// The body breaks after this many bytes.
+    Broken {
+        status: u16,
+        body: Vec<u8>,
+        after: usize,
+    },
+    /// No answer at all.
+    Offline,
+}
+
+pub fn reply(status: u16, body: impl Into<Vec<u8>>) -> Reply {
+    Reply::Ok {
+        status,
+        location: None,
+        body: body.into(),
+    }
+}
+
+pub fn redirect(location: &str) -> Reply {
+    Reply::Ok {
+        status: 302,
+        location: Some(location.into()),
+        body: Vec::new(),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Sent {
+    pub method: Method,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+}
+
+type Routes = HashMap<(String, String), Vec<Reply>>;
+
+/// Answers by method and URL; each route may hold a queue of replies (the last
+/// one repeats). Anything unknown is offline.
+#[derive(Clone, Default)]
+pub struct FakeHttp {
+    routes: Arc<Mutex<Routes>>,
+    pub sent: Arc<Mutex<Vec<Sent>>>,
+}
+
+fn method_name(m: Method) -> String {
+    match m {
+        Method::Get => "GET".into(),
+        Method::Post => "POST".into(),
+    }
+}
+
+impl FakeHttp {
+    pub fn on(&self, method: Method, url: &str, replies: Vec<Reply>) {
+        self.routes
+            .lock()
+            .unwrap()
+            .insert((method_name(method), url.to_string()), replies);
+    }
+
+    pub fn get(&self, url: &str, reply: Reply) {
+        self.on(Method::Get, url, vec![reply]);
+    }
+
+    pub fn post(&self, url: &str, reply: Reply) {
+        self.on(Method::Post, url, vec![reply]);
+    }
+
+    pub fn sent(&self) -> Vec<Sent> {
+        self.sent.lock().unwrap().clone()
+    }
+
+    pub fn count(&self, url: &str) -> usize {
+        self.sent().iter().filter(|s| s.url == url).count()
+    }
+}
+
+struct BrokenReader {
+    data: Vec<u8>,
+    pos: usize,
+    after: usize,
+}
+
+impl Read for BrokenReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.after {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "connection reset",
+            ));
+        }
+        let end = (self.pos + buf.len()).min(self.after).min(self.data.len());
+        let n = end - self.pos;
+        buf[..n].copy_from_slice(&self.data[self.pos..end]);
+        self.pos = end;
+        Ok(n)
+    }
+}
+
+impl Http for FakeHttp {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.sent.lock().unwrap().push(Sent {
+            method: request.method,
+            url: request.url.clone(),
+            headers: request.headers.clone(),
+            body: request
+                .body
+                .as_ref()
+                .map(|b| String::from_utf8_lossy(b).into_owned()),
+        });
+        let mut routes = self.routes.lock().unwrap();
+        let key = (method_name(request.method), request.url.clone());
+        let reply = match routes.get_mut(&key) {
+            Some(queue) if queue.len() > 1 => queue.remove(0),
+            Some(queue) if queue.len() == 1 => queue[0].clone(),
+            _ => Reply::Offline,
+        };
+        match reply {
+            Reply::Ok {
+                status,
+                location,
+                body,
+            } => Ok(HttpResponse {
+                status,
+                location,
+                body: Box::new(std::io::Cursor::new(body)),
+            }),
+            Reply::Broken {
+                status,
+                body,
+                after,
+            } => Ok(HttpResponse {
+                status,
+                location: None,
+                body: Box::new(BrokenReader {
+                    data: body,
+                    pos: 0,
+                    after,
+                }),
+            }),
+            Reply::Offline => Err("no network".into()),
+        }
+    }
+}
+
+/// The real process runner, recording each command.
+#[derive(Clone, Default)]
+pub struct RecordingRunner {
+    pub commands: Arc<Mutex<Vec<Command>>>,
+}
+
+impl RecordingRunner {
+    pub fn commands(&self) -> Vec<Command> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+impl Runner for RecordingRunner {
+    fn run(&self, command: &Command) -> Result<Output, String> {
+        self.commands.lock().unwrap().push(command.clone());
+        ProcessRunner.run(command)
+    }
+}
+
+/// Records each command and starts nothing; every command gets `answer`.
+#[derive(Clone)]
+pub struct RecordOnlyRunner {
+    pub commands: Arc<Mutex<Vec<Command>>>,
+    pub answer: Output,
+}
+
+impl RecordOnlyRunner {
+    pub fn new(stdout: &str) -> Self {
+        RecordOnlyRunner {
+            commands: Arc::default(),
+            answer: Output {
+                code: Some(0),
+                stdout: format!("{stdout}\n"),
+                stderr: String::new(),
+            },
+        }
+    }
+
+    pub fn commands(&self) -> Vec<Command> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+impl Runner for RecordOnlyRunner {
+    fn run(&self, command: &Command) -> Result<Output, String> {
+        self.commands.lock().unwrap().push(command.clone());
+        Ok(self.answer.clone())
+    }
+}
+
+type Answer = Arc<dyn Fn(&Command) -> Result<Output, String> + Send + Sync>;
+
+/// Records each command and answers with a function of it; starts nothing.
+#[derive(Clone)]
+pub struct FnRunner {
+    pub commands: Arc<Mutex<Vec<Command>>>,
+    pub answer: Answer,
+}
+
+impl FnRunner {
+    pub fn new(
+        answer: impl Fn(&Command) -> Result<Output, String> + Send + Sync + 'static,
+    ) -> Self {
+        FnRunner {
+            commands: Arc::default(),
+            answer: Arc::new(answer),
+        }
+    }
+}
+
+impl Runner for FnRunner {
+    fn run(&self, command: &Command) -> Result<Output, String> {
+        self.commands.lock().unwrap().push(command.clone());
+        (self.answer)(command)
+    }
+}
+
+type Store = HashMap<(String, String), String>;
+
+#[derive(Clone, Default)]
+pub struct FakeSecrets {
+    pub store: Arc<Mutex<Store>>,
+    pub broken: Arc<Mutex<bool>>,
+}
+
+impl FakeSecrets {
+    pub fn value(&self, service: &str, account: &str) -> Option<String> {
+        self.store
+            .lock()
+            .unwrap()
+            .get(&(service.to_string(), account.to_string()))
+            .cloned()
+    }
+}
+
+impl Secrets for FakeSecrets {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
+        Ok(self.value(service, account).map(Secret::new))
+    }
+    fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
+        if *self.broken.lock().unwrap() {
+            return Err("keychain locked".into());
+        }
+        self.store
+            .lock()
+            .unwrap()
+            .insert((service.into(), account.into()), value.expose().into());
+        Ok(())
+    }
+    fn delete(&self, service: &str, account: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .remove(&(service.to_string(), account.to_string()));
+        Ok(())
+    }
+}
+
+pub struct World {
+    pub dir: tempfile::TempDir,
+    pub env: FakeEnv,
+    pub http: FakeHttp,
+    pub runner: RecordingRunner,
+    pub secrets: FakeSecrets,
+    pub browser: FakeBrowser,
+}
+
+impl World {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        World {
+            env: FakeEnv::new(&home),
+            dir,
+            http: FakeHttp::default(),
+            runner: RecordingRunner::default(),
+            secrets: FakeSecrets::default(),
+            browser: FakeBrowser::default(),
+        }
+    }
+
+    pub fn app(&self) -> App {
+        App::new(
+            Box::new(self.env.clone()),
+            Box::new(self.http.clone()),
+            Box::new(self.runner.clone()),
+            Box::new(self.secrets.clone()),
+        )
+        .with_browser(Box::new(self.browser.clone()))
+    }
+
+    /// The app with another runner (the rest as in `app`).
+    pub fn app_with(&self, runner: impl Runner + 'static) -> App {
+        App::new(
+            Box::new(self.env.clone()),
+            Box::new(self.http.clone()),
+            Box::new(runner),
+            Box::new(self.secrets.clone()),
+        )
+    }
+
+    /// The old ICM folder of the Mac.
+    pub fn legacy_dir(&self) -> PathBuf {
+        self.env.home.join("Library/Application Support/icm")
+    }
+
+    /// An ICM folder with this manifest, chosen as the current one.
+    pub fn icm(&self, manifest: &str) -> PathBuf {
+        let folder = self.dir.path().join("icm");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("icm.toml"), manifest).unwrap();
+        self.app().use_icm(&folder).unwrap();
+        folder
+    }
+
+    /// Puts `fakecli` at `dir/<name>` answering `version` with `version_line`.
+    pub fn fakecli(&self, dir: &Path, name: &str, version_line: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::copy(FAKECLI, &path).unwrap();
+        make_executable(&path);
+        std::fs::write(sidecar(&path, "version"), format!("{version_line}\n")).unwrap();
+        path
+    }
+}
+
+pub fn sidecar(program: &Path, name: &str) -> PathBuf {
+    let mut s = program.as_os_str().to_owned();
+    s.push(format!(".{name}"));
+    PathBuf::from(s)
+}
+
+pub fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// The example from section 6 of the spec.
+pub const SPEC_EXAMPLE: &str = r#"
+schema = 1
+
+[icm]
+name = "Muster Bau"
+version = "1.2.0"
+
+[tool.bexio]
+title = "bexio"
+description = "Buchhaltung: Kontakte, Rechnungen, Belege"
+bin = "bexio"
+version = "0.1.0"
+source = { type = "github-release", repo = "wir-drei-digital/bexio-cli" }
+auth = { type = "browser" }
+
+[tool.twentycrm]
+title = "Twenty CRM"
+description = "Kunden und Kontakte"
+bin = "twentycrm"
+version = "0.1.0"
+source = { type = "github-release", repo = "wir-drei-digital/twenty-crm-cli" }
+auth = { type = "key", field = "API-Schlüssel", key = "api-key" }
+configure = { "base-url" = "https://crm.example.ch" }
+
+[tool.icm-pim]
+title = "Mail und Kalender"
+bin = "icm-pim"
+source = { type = "icm" }
+auth = { type = "none" }
+"#;

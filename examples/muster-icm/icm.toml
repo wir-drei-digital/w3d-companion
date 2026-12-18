@@ -1,0 +1,40 @@
+# Example ICM for tests and to look at, with each kind of tool: sign-in in the
+# browser, sign-in with a key, and a tool the ICM brings itself. Guide:
+# docs/manifest.md.
+schema = 1
+
+[icm]
+name = "Muster ICM"
+version = "1.0.0"
+
+[tool.bexio]
+title = "bexio"
+description = "Buchhaltung: Kontakte, Rechnungen, Belege"
+bin = "bexio"
+version = "0.1.0"
+source = { type = "github-release", repo = "wir-drei-digital/bexio-cli" }
+auth = { type = "browser" }
+
+[tool.m365]
+title = "Outlook"
+description = "Mail, Kalender, Kontakte"
+bin = "m365"
+version = "0.1.0"
+source = { type = "github-release", repo = "wir-drei-digital/m365-cli" }
+auth = { type = "browser" }
+
+[tool.twentycrm]
+title = "Twenty CRM"
+description = "Kunden und Kontakte"
+bin = "twentycrm"
+version = "0.1.0"
+source = { type = "github-release", repo = "wir-drei-digital/twenty-crm-cli" }
+auth = { type = "key", field = "API-Schlüssel", key = "api-key" }
+configure = { "base-url" = "https://crm.example.ch" }
+
+[tool.icm-pim]
+title = "Mail und Kalender"
+description = "Vom ICM mitgebracht"
+bin = "icm-pim"
+source = { type = "icm" }
+auth = { type = "none" }

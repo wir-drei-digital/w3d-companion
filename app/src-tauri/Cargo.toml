@@ -1,0 +1,30 @@
+[package]
+name = "w3d-app"
+description = "The window of w3d: the CLIs of an ICM with version, update and sign-in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "w3d_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "w3d-companion"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+w3d-core = { path = "../../crates/core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+semver.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

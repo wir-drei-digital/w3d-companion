@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The one window. It calls the commands of this app, which Tauri lets a local page call without a permission while the app defines no app manifest (tauri 2.12 webview/mod.rs, on_message). Its only core permissions are to listen to the event login_line (the lines of a sign-in in the browser) and to stop listening. The folder dialog opens from Rust.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

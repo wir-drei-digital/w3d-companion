@@ -1,0 +1,622 @@
+//! The real implementations of the ports. The tests never use these against
+//! the real home, network, keychain or CLIs of the person.
+use crate::ports::{
+    printable, Browser, Command, Env, Http, HttpRequest, HttpResponse, LineSink, Method, Os,
+    Output, Runner, Secret, Secrets,
+};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+pub struct RealEnv;
+
+impl Env for RealEnv {
+    fn home(&self) -> PathBuf {
+        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn config_dir(&self) -> PathBuf {
+        dirs::config_dir().unwrap_or_else(|| self.home().join(".config"))
+    }
+
+    fn os(&self) -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else {
+            Os::Linux
+        }
+    }
+
+    fn arch(&self) -> String {
+        match std::env::consts::ARCH {
+            "aarch64" => "arm64".into(),
+            "x86_64" => "amd64".into(),
+            other => other.into(),
+        }
+    }
+
+    fn path(&self) -> Vec<PathBuf> {
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect())
+            .unwrap_or_default()
+    }
+
+    fn now(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    fn shell_profile(&self) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return None;
+        }
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        let home = self.home();
+        Some(if shell.ends_with("zsh") {
+            home.join(".zprofile")
+        } else if shell.ends_with("bash") {
+            if cfg!(target_os = "macos") {
+                home.join(".bash_profile")
+            } else {
+                home.join(".bashrc")
+            }
+        } else {
+            home.join(".profile")
+        })
+    }
+
+    fn known_program_dirs(&self) -> Vec<PathBuf> {
+        let dirs: &[&str] = if cfg!(windows) {
+            &[
+                r"C:\Program Files\Git\cmd",
+                r"C:\Program Files (x86)\Git\cmd",
+            ]
+        } else if cfg!(target_os = "macos") {
+            &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        } else {
+            &["/usr/local/bin", "/usr/bin", "/bin"]
+        };
+        dirs.iter().map(PathBuf::from).collect()
+    }
+
+    #[cfg(unix)]
+    fn host_name(&self) -> Option<String> {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is valid for its whole length; gethostname writes
+        // at most that many bytes.
+        let done = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        if done != 0 {
+            return None;
+        }
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+    }
+
+    #[cfg(windows)]
+    fn host_name(&self) -> Option<String> {
+        std::env::var("COMPUTERNAME").ok()
+    }
+
+    #[cfg(windows)]
+    fn user_path(&self) -> Result<Vec<String>, String> {
+        let value = windows_path::read()?;
+        Ok(value
+            .map(|(text, _)| text)
+            .unwrap_or_default()
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    #[cfg(not(windows))]
+    fn user_path(&self) -> Result<Vec<String>, String> {
+        Err("Den Pfad des Benutzers gibt es nur unter Windows.".into())
+    }
+
+    #[cfg(windows)]
+    fn set_user_path(&self, entries: &[String]) -> Result<(), String> {
+        windows_path::write(&entries.join(";"))
+    }
+
+    #[cfg(not(windows))]
+    fn set_user_path(&self, _entries: &[String]) -> Result<(), String> {
+        Err("Den Pfad des Benutzers gibt es nur unter Windows.".into())
+    }
+}
+
+/// The value of the user `Path` in the registry, without the registry: how it
+/// is decoded and encoded, which type goes back and what a failed read means.
+/// Kept apart from `windows_path` so the rules are tested on every system.
+pub mod user_path_value {
+    /// The registry type of the value: `REG_SZ` or `REG_EXPAND_SZ`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Plain,
+        Expand,
+    }
+
+    /// UTF-16LE up to the first NUL.
+    pub fn decode(bytes: &[u8]) -> String {
+        let wide: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&c| c != 0)
+            .collect();
+        String::from_utf16_lossy(&wide)
+    }
+
+    /// UTF-16LE with the closing NUL.
+    pub fn encode(text: &str) -> Vec<u8> {
+        text.encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(|c| c.to_le_bytes())
+            .collect()
+    }
+
+    /// The type to write back: the one the value had, so a `REG_EXPAND_SZ`
+    /// with `%USERPROFILE%` stays one. A new value is `REG_EXPAND_SZ`, as
+    /// Windows itself writes it.
+    pub fn kind_to_write(previous: Option<Kind>) -> Kind {
+        previous.unwrap_or(Kind::Expand)
+    }
+
+    /// A read of the value: its bytes and type (`None` for a type other than
+    /// the two string types). Only a missing value counts as empty; any other
+    /// failure stops, so a path that could not be read is never overwritten.
+    pub fn interpret(
+        read: Result<(Vec<u8>, Option<Kind>), std::io::Error>,
+    ) -> Result<Option<(String, Kind)>, String> {
+        match read {
+            Ok((bytes, Some(kind))) => Ok(Some((decode(&bytes), kind))),
+            Ok((_, None)) => Err(
+                "Der Pfad des Benutzers hat einen unerwarteten Typ und bleibt, wie er ist.".into(),
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Der Pfad des Benutzers ist nicht lesbar: {e}")),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_type_of_the_value_is_kept() {
+            assert_eq!(kind_to_write(Some(Kind::Expand)), Kind::Expand);
+            assert_eq!(kind_to_write(Some(Kind::Plain)), Kind::Plain);
+            assert_eq!(kind_to_write(None), Kind::Expand);
+        }
+
+        #[test]
+        fn a_value_with_variables_reads_back_unchanged() {
+            let text = "%USERPROFILE%\\AppData\\Local\\Programs;C:\\Tools";
+            let read = interpret(Ok((encode(text), Some(Kind::Expand)))).unwrap();
+            assert_eq!(read, Some((text.to_string(), Kind::Expand)));
+        }
+
+        #[test]
+        fn a_failed_read_stops_instead_of_counting_as_empty() {
+            let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+            assert!(interpret(Err(denied)).is_err());
+            let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+            assert_eq!(interpret(Err(missing)).unwrap(), None);
+            assert!(interpret(Ok((vec![1, 2, 3, 4], None))).is_err());
+        }
+    }
+}
+
+/// The `Path` of the user in `HKCU\Environment`, read and written raw with the
+/// rules of `user_path_value`. Not compiled on the Mac where this was written.
+#[cfg(windows)]
+mod windows_path {
+    use super::user_path_value::{encode, interpret, kind_to_write, Kind};
+    use winreg::enums::{RegType, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+    use winreg::{RegKey, RegValue};
+
+    fn key(write: bool) -> Result<RegKey, String> {
+        let flags = if write {
+            KEY_READ | KEY_WRITE
+        } else {
+            KEY_READ
+        };
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags("Environment", flags)
+            .map_err(|e| format!("Der Pfad des Benutzers ist nicht lesbar: {e}"))
+    }
+
+    /// `None` when there is no `Path` yet.
+    pub fn read() -> Result<Option<(String, Kind)>, String> {
+        interpret(key(false)?.get_raw_value("Path").map(|value| {
+            let kind = match value.vtype {
+                RegType::REG_SZ => Some(Kind::Plain),
+                RegType::REG_EXPAND_SZ => Some(Kind::Expand),
+                _ => None,
+            };
+            (value.bytes, kind)
+        }))
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let vtype = match kind_to_write(read()?.map(|(_, kind)| kind)) {
+            Kind::Plain => RegType::REG_SZ,
+            Kind::Expand => RegType::REG_EXPAND_SZ,
+        };
+        key(true)?
+            .set_raw_value(
+                "Path",
+                &RegValue {
+                    bytes: encode(text),
+                    vtype,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        broadcast();
+        Ok(())
+    }
+
+    /// Tells open programs (Explorer) that the environment changed.
+    fn broadcast() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        };
+        let name: Vec<u16> = "Environment"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut result = 0usize;
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                name.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                5000,
+                &mut result,
+            );
+        }
+    }
+}
+
+/// The browser of the system: `open` on the Mac, the URL handler of Windows,
+/// `xdg-open` on Linux. Takes only `http` and `https` addresses.
+pub struct SystemBrowser;
+
+/// How long the opener may take to say it failed.
+const OPENER_WAIT: Duration = Duration::from_secs(5);
+
+impl Browser for SystemBrowser {
+    fn open(&self, url: &str) -> Result<(), String> {
+        let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("nur http und https".into());
+        }
+        let mut command = if cfg!(target_os = "macos") {
+            std::process::Command::new("/usr/bin/open")
+        } else if cfg!(windows) {
+            let mut c = std::process::Command::new("rundll32");
+            c.arg("url.dll,FileProtocolHandler");
+            c
+        } else {
+            std::process::Command::new("xdg-open")
+        };
+        let mut child = command
+            .arg(parsed.as_str())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let started = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(format!("der Öffner endete mit {status}")),
+                Ok(None) if started.elapsed() < OPENER_WAIT => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                // Still running (some openers stay with the browser): it
+                // started, and a thread waits for it.
+                Ok(None) => {
+                    std::thread::spawn(move || child.wait());
+                    return Ok(());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+}
+
+/// How long one HTTP exchange may take in all, a download included.
+pub const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(10 * 60);
+
+/// How long the output of a program is still read after it ended. A child of
+/// the program that keeps the pipes open does not hold up the answer longer.
+const READER_GRACE: Duration = Duration::from_secs(2);
+
+/// Blocking HTTPS with ureq. Follows no redirect; the core does that.
+pub struct UreqHttp {
+    agent: ureq::Agent,
+}
+
+impl Default for UreqHttp {
+    fn default() -> Self {
+        UreqHttp {
+            agent: ureq::AgentBuilder::new()
+                .redirects(0)
+                .timeout_connect(Duration::from_secs(15))
+                .timeout_read(Duration::from_secs(60))
+                // The whole exchange, body included: a download that trickles
+                // in ends here instead of hanging.
+                .timeout(DOWNLOAD_DEADLINE)
+                .user_agent(concat!("w3d/", env!("CARGO_PKG_VERSION")))
+                .build(),
+        }
+    }
+}
+
+impl Http for UreqHttp {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        let method = match request.method {
+            Method::Get => "GET",
+            Method::Post => "POST",
+        };
+        let mut call = self.agent.request(method, &request.url);
+        for (name, value) in &request.headers {
+            call = call.set(name, value);
+        }
+        let answer = match &request.body {
+            Some(body) => call.send_bytes(body),
+            None => call.call(),
+        };
+        let response = match answer {
+            Ok(response) => response,
+            Err(ureq::Error::Status(_, response)) => response,
+            Err(ureq::Error::Transport(e)) => return Err(e.to_string()),
+        };
+        Ok(HttpResponse {
+            status: response.status(),
+            location: response.header("location").map(str::to_string),
+            body: Box::new(response.into_reader()),
+        })
+    }
+}
+
+/// Starts programs. A secret goes to standard input and never into an argument.
+pub struct ProcessRunner;
+
+impl Runner for ProcessRunner {
+    fn run(&self, command: &Command) -> Result<Output, String> {
+        let mut child = std::process::Command::new(&command.program)
+            .args(&command.args)
+            .envs(command.env.iter().map(|(k, v)| (k, v)))
+            .stdin(if command.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let sink = command.stream.then(|| command.on_line.clone());
+        let out = child.stdout.take().map(|s| collect(s, sink.clone()));
+        let err = child.stderr.take().map(|s| collect(s, sink.clone()));
+        if let Some(secret) = &command.stdin {
+            if let Some(mut stdin) = child.stdin.take() {
+                // A program that ends without reading is no reason to fail here.
+                let _ = stdin.write_all(secret.expose().as_bytes());
+                let _ = stdin.write_all(b"\n");
+            }
+        }
+        let started = std::time::Instant::now();
+        let cancelled = || {
+            command
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+        };
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            let stop = if cancelled() {
+                Some(format!("{} wurde abgebrochen.", command.program.display()))
+            } else if started.elapsed() >= command.timeout {
+                Some(format!(
+                    "{} hat nach {} s nicht geantwortet und wurde beendet.",
+                    command.program.display(),
+                    command.timeout.as_secs_f32()
+                ))
+            } else {
+                None
+            };
+            if let Some(reason) = stop {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The readers are left alone: a child of the program may
+                // still hold the pipes open.
+                return Err(reason);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let deadline = std::time::Instant::now() + READER_GRACE;
+        Ok(Output {
+            code: status.code(),
+            stdout: out.map(|r| r.finish(deadline)).unwrap_or_default(),
+            stderr: err.map(|r| r.finish(deadline)).unwrap_or_default(),
+        })
+    }
+}
+
+/// The output of one pipe, read in a thread of its own.
+struct Collected {
+    text: std::sync::Arc<std::sync::Mutex<String>>,
+    done: std::sync::mpsc::Receiver<()>,
+}
+
+impl Collected {
+    /// What was read: all of it, or what arrived by `deadline` when the pipe
+    /// stays open (a child of the program still holds it).
+    fn finish(self, deadline: std::time::Instant) -> String {
+        let wait = deadline.saturating_duration_since(std::time::Instant::now());
+        let _ = self.done.recv_timeout(wait);
+        let text = self.text.lock().map(|t| t.clone()).unwrap_or_default();
+        text
+    }
+}
+
+/// Reads a pipe to the end. With a sink (`Some`) each line is also shown while
+/// the program runs: to the sink if there is one, else on standard error.
+fn collect<R: Read + Send + 'static>(reader: R, stream: Option<Option<LineSink>>) -> Collected {
+    let text = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let (tx, done) = std::sync::mpsc::channel();
+    let shared = text.clone();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(reader);
+        let mut line = Vec::new();
+        while let Ok(n) = std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            if n == 0 {
+                break;
+            }
+            let piece = String::from_utf8_lossy(&line).into_owned();
+            match &stream {
+                Some(Some(sink)) => {
+                    let shown = printable(piece.trim_end_matches(['\r', '\n']));
+                    if !shown.trim().is_empty() {
+                        sink.send(&shown);
+                    }
+                }
+                Some(None) => {
+                    let _ = std::io::stderr().write_all(piece.as_bytes());
+                }
+                None => {}
+            }
+            if let Ok(mut all) = shared.lock() {
+                all.push_str(&piece);
+            }
+            line.clear();
+        }
+        let _ = tx.send(());
+    });
+    Collected { text, done }
+}
+
+/// The keychain of the system (macOS Keychain, Windows Credential Manager).
+pub struct KeyringSecrets;
+
+impl Secrets for KeyringSecrets {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        match entry.get_password() {
+            Ok(value) => Ok(Some(Secret::new(value))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
+        keyring::Entry::new(service, account)
+            .and_then(|entry| entry.set_password(value.expose()))
+            .map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+
+    /// The real client against a listener on this machine that answers 307:
+    /// the redirect comes back as it is and is not followed.
+    #[test]
+    fn the_real_client_follows_no_redirect() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let answer = |stream: std::net::TcpStream| {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let mut stream = stream;
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{port}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                );
+                first
+            };
+            let mut requests = vec![answer(listener.accept().unwrap().0)];
+            // A second request within half a second would be the redirect followed.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while std::time::Instant::now() < deadline {
+                if let Ok((stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false).unwrap();
+                    requests.push(answer(stream));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            requests
+        });
+        let response = UreqHttp::default()
+            .send(&HttpRequest::get(format!("http://127.0.0.1:{port}/start")))
+            .unwrap();
+        assert_eq!(response.status, 307);
+        assert_eq!(
+            response.location.as_deref(),
+            Some(format!("http://127.0.0.1:{port}/elsewhere").as_str())
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].starts_with("GET /start "), "{requests:?}");
+    }
+
+    /// A child of the program that keeps the pipe open does not hold up the
+    /// answer: what arrived counts once the program ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_grandchild_holding_the_pipe_does_not_hold_up_the_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("prog");
+        std::fs::write(&script, "#!/bin/sh\necho hi\nsleep 8 &\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let output = ProcessRunner
+            .run(&Command {
+                program: script,
+                args: Vec::new(),
+                stdin: None,
+                stream: false,
+                on_line: None,
+                timeout: Duration::from_secs(20),
+                cancel: None,
+                env: Vec::new(),
+            })
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(output.stdout, "hi\n");
+    }
+}

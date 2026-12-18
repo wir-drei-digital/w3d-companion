@@ -1,0 +1,468 @@
+//! `w3d`: the CLIs of an ICM with version, update and sign-in, from the
+//! command line. All rules live in `w3d_core`; this file only parses and prints.
+use clap::{Parser, Subcommand};
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use w3d_core::auth::{clean_key, LoginNeeds};
+use w3d_core::cloud::{CloudStatus, Credential, Poll};
+use w3d_core::fetch::{FetchOptions, Target};
+use w3d_core::install::{report_hints, Item, ItemResult, Report};
+use w3d_core::ports::printable;
+use w3d_core::real::{KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp};
+use w3d_core::status::Status;
+use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
+
+#[derive(Parser)]
+#[command(
+    name = "w3d",
+    version,
+    about = "Die CLIs eines ICM: Version, Update, Anmeldung."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Ein ICM wählen.
+    Icm {
+        #[command(subcommand)]
+        command: IcmCmd,
+    },
+    /// ICM, Cloud und je Werkzeug Installation, Version, Ziel und Anmeldung.
+    Status {
+        /// Eine Zeile JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Holt ein Werkzeug aus seinem Release nach ~/.icm/bin.
+    Install {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        tool: Option<String>,
+        /// Alles, was fehlt oder veraltet ist.
+        #[arg(long)]
+        all: bool,
+        /// Genau die Version des Manifests, auch wenn sie älter ist.
+        #[arg(long)]
+        pinned: bool,
+    },
+    /// Bringt ein installiertes Werkzeug auf die Zielversion.
+    Update {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        tool: Option<String>,
+        /// Alle Werkzeuge, bei denen ein Update wartet.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Meldet ein Werkzeug an. Ein Schlüssel kommt über die Standardeingabe.
+    Login { tool: String },
+    /// Meldet ein Werkzeug ab.
+    Logout { tool: String },
+    /// Die Verbindung mit der Cloud.
+    Cloud {
+        #[command(subcommand)]
+        command: CloudCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum CloudCmd {
+    /// Verbindet diesen Rechner mit der Cloud: Du bestätigst im Browser.
+    Connect {
+        address: String,
+        /// Mit einem Code statt im Browser, für einen Rechner ohne Browser.
+        /// So zeigt die Cloud dem Rechner die Liste der ICMs nicht.
+        #[arg(long)]
+        code: bool,
+    },
+    /// Verbunden, mit welcher Cloud, als wer.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Die ICMs der Cloud, mit der Adresse ihres git.
+    Icms {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Holt ein ICM der Cloud mit git in einen leeren oder neuen Ordner und wählt es.
+    /// Die Anmeldung beim git-Server ist deine eigene (Schlüsselbund, SSH, Browser).
+    Fetch {
+        /// Name oder ID des ICM, wie `w3d cloud icms` es nennt.
+        icm: String,
+        /// Der Ordner für das ICM. Er darf nicht bestehen oder muss leer sein.
+        folder: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Vergisst die Verbindung.
+    Disconnect,
+}
+
+#[derive(Subcommand)]
+enum IcmCmd {
+    /// Merkt sich das ICM in diesem Ordner.
+    Use { folder: PathBuf },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let app = App::new(
+        Box::new(RealEnv),
+        Box::new(UreqHttp::default()),
+        Box::new(ProcessRunner),
+        Box::new(KeyringSecrets),
+    )
+    .with_browser(Box::new(SystemBrowser));
+    match run(&app, cli.command) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
+    match command {
+        Cmd::Icm {
+            command: IcmCmd::Use { folder },
+        } => {
+            let icm = app.use_icm(&folder)?;
+            println!("ICM gewählt: {} ({})", icm.name, icm.path.display());
+        }
+        Cmd::Status { json } => {
+            let status = app.status()?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&status).expect("status serializes")
+                );
+            } else {
+                print_status(&status);
+            }
+        }
+        Cmd::Install { tool, all, pinned } => {
+            return Ok(match tool {
+                Some(id) if !all => print_report(&app.install(&id, pinned)?),
+                _ => print_items(&app.install_all(pinned)?),
+            })
+        }
+        Cmd::Update { tool, all } => {
+            return Ok(match tool {
+                Some(id) if !all => print_report(&app.update(&id)?),
+                _ => print_items(&app.update_all()?),
+            })
+        }
+        Cmd::Login { tool } => return login(app, &tool),
+        Cmd::Logout { tool } => {
+            let report = app.logout(&tool)?;
+            print!("{}", report.output);
+            println!("{}", auth_line(&report.status));
+        }
+        Cmd::Cloud { command } => cloud(app, command)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+const KEY_HOW: &str = "Gib den Schlüssel über die Standardeingabe, etwa: pbpaste | w3d login <werkzeug> oder w3d login <werkzeug> < schluessel.txt";
+
+fn login(app: &App, id: &str) -> Result<ExitCode, Error> {
+    let key = match app.login_needs(id)? {
+        LoginNeeds::Key { field } => {
+            let stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                eprintln!("«{id}» braucht den {field}. {KEY_HOW}");
+                return Ok(ExitCode::from(2));
+            }
+            let mut text = String::new();
+            if std::io::Read::read_to_string(&mut stdin.lock(), &mut text).is_err() {
+                eprintln!("Die Standardeingabe ist nicht lesbar. {KEY_HOW}");
+                return Ok(ExitCode::from(2));
+            }
+            let key = match clean_key(&Secret::new(text)) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Ok(ExitCode::from(2));
+                }
+            };
+            if key.is_empty() {
+                eprintln!("Auf der Standardeingabe kam kein {field}. {KEY_HOW}");
+                return Ok(ExitCode::from(2));
+            }
+            Some(key)
+        }
+        LoginNeeds::Browser | LoginNeeds::Nothing => None,
+    };
+    let browser = key.is_none();
+    let report = app.login(id, key)?;
+    if !browser {
+        // The browser sign-in showed its output while it ran.
+        print!("{}", report.output);
+    }
+    println!("{}", auth_line(&report.status));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn auth_line(status: &ToolStatus) -> String {
+    format!("{}: {}", status.title, auth_text(&status.auth))
+}
+
+fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
+    match command {
+        CloudCmd::Connect {
+            address,
+            code: false,
+        } => {
+            let started = app.cloud_browser_start(&address)?;
+            match &started.manual_url {
+                None => println!(
+                    "Im Browser öffnet sich {}. Melde dich dort an und bestätige «Diesen Laptop verbinden?».",
+                    started.origin
+                ),
+                Some(url) => println!(
+                    "Der Browser liess sich nicht öffnen. Öffne diese Adresse in deinem Browser:\n{url}"
+                ),
+            }
+            println!(
+                "w3d wartet auf die Bestätigung, höchstens {} Minuten. Abbrechen mit Ctrl-C.",
+                w3d_core::loopback::CALLBACK_TIMEOUT.as_secs() / 60
+            );
+            let status = app.cloud_browser_wait()?;
+            println!("{}", cloud_text(&status));
+        }
+        CloudCmd::Connect {
+            address,
+            code: true,
+        } => {
+            let started = app.cloud_connect(&address)?;
+            println!(
+                "Bestätige den Code {} in deiner Cloud unter {}",
+                started.user_code, started.verify_url
+            );
+            let mut wait = started.interval;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(wait));
+                match app.cloud_poll()? {
+                    Poll::Waiting { interval } => wait = interval,
+                    Poll::Connected { origin, .. } => {
+                        println!("Verbunden mit {origin}.");
+                        println!("{CODE_LIMIT}");
+                        return Ok(());
+                    }
+                    Poll::Expired => {
+                        return Err(Error::failed(
+                            "Der Code ist abgelaufen. Starte neu mit: w3d cloud connect --code <adresse>",
+                        ))
+                    }
+                }
+            }
+        }
+        CloudCmd::Status { json } => {
+            let status = app.cloud_status()?;
+            if json {
+                println!("{}", serde_json::to_string(&status).expect("serializes"));
+            } else {
+                println!("{}", cloud_text(&status));
+            }
+        }
+        CloudCmd::Icms { json } => {
+            let list = app.cloud_icms()?;
+            if json {
+                println!("{}", serde_json::to_string(&list).expect("serializes"));
+            } else {
+                for icm in &list.icms {
+                    match &icm.remote_url {
+                        Some(remote) => {
+                            println!("{}  {}", printable(&icm.name), printable(remote))
+                        }
+                        None => println!("{}", printable(&icm.name)),
+                    }
+                }
+                for hint in &list.hints {
+                    println!("Hinweis: {}", hint.message);
+                }
+            }
+        }
+        CloudCmd::Fetch { icm, folder, json } => {
+            // At a terminal git may ask there for the sign-in at its host;
+            // its lines go to standard error.
+            let options = FetchOptions {
+                interactive: std::io::stderr().is_terminal(),
+                on_line: None,
+            };
+            let info = app.cloud_fetch(&icm, Target::Folder(folder), options)?;
+            if json {
+                println!("{}", serde_json::to_string(&info).expect("serializes"));
+            } else {
+                println!(
+                    "Geholt und gewählt: {} ({})",
+                    printable(&info.name),
+                    info.path.display()
+                );
+            }
+        }
+        CloudCmd::Disconnect => {
+            let done = app.cloud_disconnect()?;
+            if done.signed_out {
+                println!("Die Cloud hat diesen Rechner abgemeldet.");
+            }
+            if let Some(note) = &done.note {
+                println!("{note}");
+            }
+            println!("Die Verbindung mit der Cloud ist vergessen.");
+        }
+    }
+    Ok(())
+}
+
+const CODE_LIMIT: &str = "Mit Code verbunden: So nennt die Cloud diesem Rechner weder dich noch die ICMs. Für die Liste der ICMs verbinde im Browser: w3d cloud connect <adresse>";
+
+/// The cloud as lines for a person: address, who, this machine, the kind.
+fn cloud_text(status: &CloudStatus) -> String {
+    match status {
+        CloudStatus::NotConnected => "Cloud: nicht verbunden".to_string(),
+        CloudStatus::Connected {
+            origin,
+            credential,
+            person,
+            device,
+        } => {
+            let mut lines = vec![format!("Cloud: verbunden mit {origin}")];
+            if let Some(person) = person {
+                lines.push(format!(
+                    "  Als: {} ({})",
+                    printable(&person.name),
+                    printable(&person.email)
+                ));
+            }
+            if let Some(device) = device {
+                lines.push(format!("  Dieser Rechner: {}", printable(&device.name)));
+            }
+            lines.push(match credential {
+                Some(Credential::App) => "  Verbunden im Browser".to_string(),
+                Some(Credential::Runner) => format!("  {CODE_LIMIT}"),
+                None => "  Art der Verbindung unbekannt".to_string(),
+            });
+            lines.join("\n")
+        }
+        CloudStatus::Revoked { origin, reason } | CloudStatus::Expired { origin, reason } => {
+            format!("Cloud {origin}: {reason}")
+        }
+        CloudStatus::Unreachable { origin, reason } => {
+            format!("Cloud: verbunden mit {origin}, gerade nicht erreichbar ({reason})")
+        }
+    }
+}
+
+fn print_report(report: &Report) -> ExitCode {
+    println!("{}", report.message);
+    for hint in report_hints(report) {
+        println!("  Hinweis: {}", hint.message);
+    }
+    ExitCode::SUCCESS
+}
+
+/// One line per tool; exit 1 when one failed.
+fn print_items(items: &[Item]) -> ExitCode {
+    if items.is_empty() {
+        println!("Nichts zu tun.");
+    }
+    let mut failed = false;
+    for item in items {
+        match &item.result {
+            ItemResult::Done { report } => {
+                print_report(report);
+            }
+            ItemResult::Failed { error } => {
+                failed = true;
+                eprintln!("{}: {error}", item.id);
+            }
+        }
+    }
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn print_status(status: &Status) {
+    let version = status
+        .icm
+        .version
+        .as_deref()
+        .map(|v| format!(" {v}"))
+        .unwrap_or_default();
+    println!(
+        "{}{}  {}",
+        printable(&status.icm.name),
+        printable(&version),
+        status.icm.path.display()
+    );
+    match &status.cloud {
+        Some(origin) => println!("Cloud: verbunden mit {origin}"),
+        None => println!("Cloud: nicht verbunden"),
+    }
+    for hint in &status.hints {
+        println!("  Hinweis: {}", printable(&hint.message));
+    }
+    for tool in &status.tools {
+        println!();
+        print_tool(tool);
+    }
+}
+
+fn print_tool(tool: &ToolStatus) {
+    println!(
+        "{:<20} {:<36} {}",
+        printable(&tool.title),
+        printable(&install_text(tool)),
+        if tool.install == InstallState::Missing {
+            String::new()
+        } else {
+            printable(&auth_text(&tool.auth))
+        }
+    );
+    if !tool.description.is_empty() {
+        println!("  {}", printable(&tool.description));
+    }
+    for hint in &tool.hints {
+        println!("  Hinweis: {}", printable(&hint.message));
+    }
+}
+
+fn install_text(tool: &ToolStatus) -> String {
+    match &tool.install {
+        InstallState::Missing => match &tool.target {
+            Some(t) => format!("nicht installiert (Ziel {t})"),
+            None => "nicht installiert".into(),
+        },
+        InstallState::Installed { version, .. } => format!("{version} aktuell"),
+        InstallState::Elsewhere { version, path } => {
+            format!("{version} im alten ICM-Ordner {}", path.display())
+        }
+        InstallState::UpdateAvailable { version, .. } => match &tool.target {
+            Some(t) => format!("{version} Update auf {t}"),
+            None => format!("{version} Update wartet"),
+        },
+        InstallState::NewerThanPinned { version, .. } => match &tool.target {
+            Some(t) => format!("{version} neuer als die geprüfte Version {t}"),
+            None => format!("{version} neuer als die geprüfte Version"),
+        },
+        InstallState::ManagedByIcm => "vom ICM mitgebracht".into(),
+        InstallState::Unreadable { reason } => format!("nicht lesbar: {reason}"),
+    }
+}
+
+fn auth_text(auth: &AuthState) -> String {
+    match auth {
+        AuthState::SignedIn => "angemeldet".into(),
+        AuthState::SignedOut => "nicht angemeldet".into(),
+        AuthState::NotNeeded => String::new(),
+        AuthState::Unknown { reason } => format!("Anmeldung unbekannt: {reason}"),
+    }
+}

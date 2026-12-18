@@ -1,0 +1,246 @@
+//! The core of `w3d`: manifest, tool status, install, sign-in and cloud. No
+//! output, no window. Every effect on the outside goes through `ports`.
+pub mod auth;
+pub mod cloud;
+pub mod config;
+pub mod fetch;
+pub mod install;
+pub mod loopback;
+pub mod manifest;
+pub mod path;
+pub mod ports;
+pub mod real;
+pub mod release;
+pub mod status;
+
+use config::{Cache, Config};
+use manifest::{Entry, Manifest};
+use ports::{Browser, Env, Http, NoBrowser, Runner, Secrets};
+use status::{IcmInfo, Status};
+use std::path::{Path, PathBuf};
+
+pub use manifest::Hint;
+pub use ports::Secret;
+pub use status::{AuthState, InstallState, ToolStatus};
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum Error {
+    #[error("Es ist kein ICM gewählt. Wähle eines mit: w3d icm use <ordner>")]
+    NoIcm,
+    #[error("In {0} liegt keine icm.toml, weder am Stamm noch unter _system/. Ein Ordner ist ein ICM, sobald dort eine icm.toml liegt.")]
+    NoManifest(PathBuf),
+    #[error("{0}")]
+    BadManifest(String),
+    #[error("Dieses ICM verlangt schema {found}, w3d kennt nur schema {known}. Die App ist zu alt für dieses ICM, aktualisiere sie.")]
+    SchemaTooNew { found: i64, known: i64 },
+    #[error("Das ICM kennt kein Werkzeug «{0}».")]
+    UnknownTool(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl Error {
+    pub fn failed(message: impl Into<String>) -> Self {
+        Error::Failed(message.into())
+    }
+}
+
+/// How long setting a key, signing out and `configure` may take.
+pub const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long the person has for a sign-in in the browser.
+pub const LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+pub struct App {
+    env: Box<dyn Env>,
+    http: Box<dyn Http>,
+    runner: Box<dyn Runner>,
+    secrets: Box<dyn Secrets>,
+    browser: Box<dyn Browser>,
+    pending: std::sync::Mutex<Option<cloud::Pending>>,
+    /// The sign-in at the cloud in the browser; one at a time.
+    sign_in: std::sync::Mutex<cloud::SignIn>,
+    /// The access token of the cloud, only in memory: the cloud and the token.
+    access: std::sync::Mutex<Option<(String, ports::Secret)>>,
+    callback_timeout: std::time::Duration,
+    probe_timeout: std::time::Duration,
+    command_timeout: std::time::Duration,
+    login_timeout: std::time::Duration,
+    /// The cancel switch of the sign-in in the browser running now. Also the
+    /// lock that lets only one such sign-in run at a time.
+    login_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// The cancel switch of the clone running now (`cloud_fetch`).
+    fetch_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// Sentences for the next status (a broken config that went aside).
+    notes: std::sync::Mutex<Vec<Hint>>,
+}
+
+impl App {
+    pub fn new(
+        env: Box<dyn Env>,
+        http: Box<dyn Http>,
+        runner: Box<dyn Runner>,
+        secrets: Box<dyn Secrets>,
+    ) -> App {
+        App {
+            env,
+            http,
+            runner,
+            secrets,
+            browser: Box::new(NoBrowser),
+            pending: std::sync::Mutex::new(None),
+            sign_in: Default::default(),
+            access: Default::default(),
+            callback_timeout: loopback::CALLBACK_TIMEOUT,
+            probe_timeout: status::PROBE_TIMEOUT,
+            command_timeout: COMMAND_TIMEOUT,
+            login_timeout: LOGIN_TIMEOUT,
+            login_cancel: Default::default(),
+            fetch_cancel: Default::default(),
+            notes: Default::default(),
+        }
+    }
+
+    /// How long `version` and `auth status` of a CLI may take (default 10 s).
+    pub fn with_probe_timeout(mut self, timeout: std::time::Duration) -> App {
+        self.probe_timeout = timeout;
+        self
+    }
+
+    /// How long a sign-in in the browser may take (default 15 minutes).
+    pub fn with_login_timeout(mut self, timeout: std::time::Duration) -> App {
+        self.login_timeout = timeout;
+        self
+    }
+
+    /// The browser that opens the sign-in at the cloud. Without one the person
+    /// gets the address to open by hand.
+    pub fn with_browser(mut self, browser: Box<dyn Browser>) -> App {
+        self.browser = browser;
+        self
+    }
+
+    /// How long the sign-in at the cloud waits for the callback from the
+    /// browser (default `loopback::CALLBACK_TIMEOUT`, ten minutes).
+    pub fn with_callback_timeout(mut self, timeout: std::time::Duration) -> App {
+        self.callback_timeout = timeout;
+        self
+    }
+
+    /// Stops a sign-in in the browser that is running now; `login` then fails
+    /// with «abgebrochen».
+    pub fn cancel_login(&self) {
+        if let Some(cancel) = self.login_cancel.lock().unwrap().as_ref() {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The config; a broken file leaves a sentence for the next status.
+    pub(crate) fn config(&self) -> Config {
+        let mut config = Config::load(self.env.as_ref());
+        if let Some(broken) = config.broken.take() {
+            if let Ok(mut notes) = self.notes.lock() {
+                notes.push(Hint::new("config_broken", broken));
+            }
+        }
+        config
+    }
+
+    /// Remembers the ICM in `folder` and makes it the current one.
+    pub fn use_icm(&self, folder: &Path) -> Result<IcmInfo, Error> {
+        let folder = std::fs::canonicalize(folder).map_err(|e| {
+            Error::failed(format!(
+                "Den Ordner {} gibt es nicht: {e}",
+                folder.display()
+            ))
+        })?;
+        let manifest_path = manifest::find(&folder)?;
+        let manifest = manifest::load(&manifest_path)?;
+        let mut config = self.config();
+        config.choose(folder.clone());
+        config.save(self.env.as_ref()).map_err(|e| {
+            Error::failed(format!("Die Konfiguration liess sich nicht speichern: {e}"))
+        })?;
+        Ok(IcmInfo {
+            name: manifest.name,
+            version: manifest.version,
+            path: folder,
+            manifest: manifest_path,
+        })
+    }
+
+    /// The current ICM and its manifest.
+    pub fn current(&self) -> Result<(IcmInfo, Manifest), Error> {
+        let config = self.config();
+        let folder = config.current_icm().ok_or(Error::NoIcm)?.to_path_buf();
+        let manifest_path = manifest::find(&folder)?;
+        let manifest = manifest::load(&manifest_path)?;
+        Ok((
+            IcmInfo {
+                name: manifest.name.clone(),
+                version: manifest.version.clone(),
+                path: folder,
+                manifest: manifest_path,
+            },
+            manifest,
+        ))
+    }
+
+    pub fn status(&self) -> Result<Status, Error> {
+        let (icm, manifest) = self.current()?;
+        let mut cache = Cache::load(self.env.as_ref());
+        let before = cache.clone();
+        let tools = manifest
+            .tools
+            .iter()
+            .map(|entry| self.entry_status(&icm.path, entry, &mut cache))
+            .collect();
+        if cache != before {
+            // A cache that cannot be written only costs a request next time.
+            let _ = cache.save(self.env.as_ref());
+        }
+        let cloud = self.config().cloud.map(|c| c.origin);
+        let mut hints = manifest.hints;
+        if let Ok(mut notes) = self.notes.lock() {
+            hints.append(&mut notes);
+        }
+        Ok(Status {
+            icm,
+            cloud,
+            tools,
+            hints,
+        })
+    }
+
+    /// The status of one tool of the current ICM.
+    pub fn tool_status(&self, id: &str) -> Result<ToolStatus, Error> {
+        let (icm, manifest) = self.current()?;
+        let entry = find_entry(&manifest, id)?;
+        let mut cache = Cache::load(self.env.as_ref());
+        let status = self.entry_status(&icm.path, entry, &mut cache);
+        let _ = cache.save(self.env.as_ref());
+        Ok(status)
+    }
+
+    fn entry_status(&self, icm: &Path, entry: &Entry, cache: &mut Cache) -> ToolStatus {
+        match entry {
+            Entry::Tool(tool) => status::tool_status(
+                self.env.as_ref(),
+                self.http.as_ref(),
+                self.runner.as_ref(),
+                cache,
+                icm,
+                tool,
+                self.probe_timeout,
+            ),
+            Entry::Bad(bad) => status::bad_status(bad),
+        }
+    }
+}
+
+pub(crate) fn find_entry<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a Entry, Error> {
+    manifest
+        .tools
+        .iter()
+        .find(|e| e.id() == id)
+        .ok_or_else(|| Error::UnknownTool(id.to_string()))
+}
