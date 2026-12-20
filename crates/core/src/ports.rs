@@ -42,6 +42,9 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// JSON body for POST.
     pub body: Option<Vec<u8>>,
+    /// The most this one exchange may take; `None` keeps the limits of the
+    /// implementation.
+    pub timeout: Option<std::time::Duration>,
 }
 
 impl HttpRequest {
@@ -51,6 +54,7 @@ impl HttpRequest {
             url: url.into(),
             headers: Vec::new(),
             body: None,
+            timeout: None,
         }
     }
 
@@ -60,7 +64,13 @@ impl HttpRequest {
             url: url.into(),
             headers: vec![("content-type".into(), "application/json".into())],
             body: Some(body.to_string().into_bytes()),
+            timeout: None,
         }
+    }
+
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
     }
 
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
@@ -245,6 +255,19 @@ pub trait Env: Send + Sync {
     /// The name of this machine in its network, raw (`annas-macbook.local`).
     /// The cloud shows it as the name of the laptop; `None` lets it choose.
     fn host_name(&self) -> Option<String> {
+        None
+    }
+    /// A variable of the environment of this process; `None` when unset or
+    /// not text.
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+    /// Whether this folder exists (`/var/wb` marks a sandbox).
+    fn dir_exists(&self, _path: &std::path::Path) -> bool {
+        false
+    }
+    /// The folder the call stands in.
+    fn current_dir(&self) -> Option<PathBuf> {
         None
     }
 }

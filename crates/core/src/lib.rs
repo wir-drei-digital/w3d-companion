@@ -4,6 +4,8 @@ pub mod auth;
 pub mod cloud;
 pub mod config;
 pub mod fetch;
+pub mod frame;
+pub mod hub;
 pub mod install;
 pub mod loopback;
 pub mod manifest;
@@ -12,6 +14,7 @@ pub mod ports;
 pub mod real;
 pub mod release;
 pub mod status;
+pub mod tools;
 
 use config::{Cache, Config};
 use manifest::{Entry, Manifest};

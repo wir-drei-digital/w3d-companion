@@ -24,6 +24,11 @@ pub struct FakeEnv {
     pub now: Arc<AtomicU64>,
     pub user_path: Arc<Mutex<Vec<String>>>,
     pub host: Arc<Mutex<Option<String>>>,
+    /// The variables of the environment this fake process sees.
+    pub vars: Arc<Mutex<HashMap<String, String>>>,
+    /// The folders that exist outside the temporary home (`/var/wb`).
+    pub dirs: Arc<Mutex<Vec<PathBuf>>>,
+    pub cwd: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl FakeEnv {
@@ -36,7 +41,21 @@ impl FakeEnv {
             now: Arc::new(AtomicU64::new(1_800_000_000)),
             user_path: Arc::new(Mutex::new(Vec::new())),
             host: Arc::new(Mutex::new(Some("annas-macbook.local".into()))),
+            vars: Arc::default(),
+            dirs: Arc::default(),
+            cwd: Arc::default(),
         }
+    }
+
+    pub fn set_var(&self, name: &str, value: &str) {
+        self.vars
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), value.to_string());
+    }
+
+    pub fn unset_var(&self, name: &str) {
+        self.vars.lock().unwrap().remove(name);
     }
 
     pub fn advance(&self, seconds: u64) {
@@ -79,6 +98,15 @@ impl Env for FakeEnv {
     }
     fn host_name(&self) -> Option<String> {
         self.host.lock().unwrap().clone()
+    }
+    fn var(&self, name: &str) -> Option<String> {
+        self.vars.lock().unwrap().get(name).cloned()
+    }
+    fn dir_exists(&self, path: &Path) -> bool {
+        self.dirs.lock().unwrap().iter().any(|d| d == path)
+    }
+    fn current_dir(&self) -> Option<PathBuf> {
+        self.cwd.lock().unwrap().clone()
     }
 }
 
@@ -145,6 +173,7 @@ pub struct Sent {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+    pub timeout: Option<std::time::Duration>,
 }
 
 type Routes = HashMap<(String, String), Vec<Reply>>;
@@ -221,6 +250,7 @@ impl Http for FakeHttp {
                 .body
                 .as_ref()
                 .map(|b| String::from_utf8_lossy(b).into_owned()),
+            timeout: request.timeout,
         });
         let mut routes = self.routes.lock().unwrap();
         let key = (method_name(request.method), request.url.clone());
@@ -340,6 +370,8 @@ type Store = HashMap<(String, String), String>;
 pub struct FakeSecrets {
     pub store: Arc<Mutex<Store>>,
     pub broken: Arc<Mutex<bool>>,
+    /// How often the keychain was asked at all (get, set, delete).
+    pub asked: Arc<AtomicU64>,
 }
 
 impl FakeSecrets {
@@ -354,9 +386,11 @@ impl FakeSecrets {
 
 impl Secrets for FakeSecrets {
     fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         Ok(self.value(service, account).map(Secret::new))
     }
     fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         if *self.broken.lock().unwrap() {
             return Err("keychain locked".into());
         }
@@ -367,6 +401,7 @@ impl Secrets for FakeSecrets {
         Ok(())
     }
     fn delete(&self, service: &str, account: &str) -> Result<(), String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         self.store
             .lock()
             .unwrap()

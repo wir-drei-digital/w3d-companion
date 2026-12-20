@@ -1,5 +1,7 @@
 //! `w3d`: the CLIs of an ICM with version, update and sign-in, from the
 //! command line. All rules live in `w3d_core`; this file only parses and prints.
+mod tools;
+
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -7,6 +9,7 @@ use std::process::ExitCode;
 use w3d_core::auth::{clean_key, LoginNeeds};
 use w3d_core::cloud::{CloudStatus, Credential, Poll};
 use w3d_core::fetch::{FetchOptions, Target};
+use w3d_core::hub::{self, Local};
 use w3d_core::install::{report_hints, Item, ItemResult, Report};
 use w3d_core::ports::printable;
 use w3d_core::real::{KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp};
@@ -17,7 +20,7 @@ use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 #[command(
     name = "w3d",
     version,
-    about = "Die CLIs eines ICM: Version, Update, Anmeldung."
+    about = "Die CLIs eines ICM: Version, Update, Anmeldung. Mail, Kontakte und Nachrichten über den Hub."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -65,6 +68,22 @@ enum Cmd {
         #[command(subcommand)]
         command: CloudCmd,
     },
+    /// Das Postfach dieser Sandbox.
+    Mail {
+        #[command(subcommand)]
+        command: tools::MailCmd,
+    },
+    /// Wen du erreichst, mit ID, und auf welchem Weg.
+    Contacts {
+        /// Die Antwort des Hubs als JSON, eine Zeile.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Nachrichten an Personen und Agenten, der Eingang dieser Sandbox.
+    Message {
+        #[command(subcommand)]
+        command: tools::MessageCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -109,6 +128,19 @@ enum IcmCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // In a sandbox the pod names itself and the tools come with the image:
+    // nothing is written and the keychain is never asked.
+    let local = match &cli.command {
+        Cmd::Cloud { .. } => Some(Local::Cloud),
+        Cmd::Install { .. } | Cmd::Update { .. } | Cmd::Login { .. } | Cmd::Logout { .. } => {
+            Some(Local::Tools)
+        }
+        _ => None,
+    };
+    if let Some(sentence) = local.and_then(|local| hub::refuse_local(&RealEnv, local)) {
+        eprintln!("{sentence}");
+        return ExitCode::from(1);
+    }
     let app = App::new(
         Box::new(RealEnv),
         Box::new(UreqHttp::default()),
@@ -127,6 +159,11 @@ fn main() -> ExitCode {
 
 fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
     match command {
+        Cmd::Mail { command } => return Ok(hub_command(app, tools::mail(command))),
+        Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
+        Cmd::Contacts { json } => {
+            return Ok(hub_command(app, (w3d_core::tools::Request::Contacts, json)))
+        }
         Cmd::Icm {
             command: IcmCmd::Use { folder },
         } => {
@@ -165,6 +202,15 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         Cmd::Cloud { command } => cloud(app, command)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// A command of the Hub: its own exit codes (1 refused, 2 wrong call, 3 the
+/// Hub not reachable or the access broken).
+fn hub_command(app: &App, (request, json): (w3d_core::tools::Request, bool)) -> ExitCode {
+    let done = app.hub_command(&request, json, &mut std::io::stdin().lock());
+    print!("{}", done.stdout);
+    eprint!("{}", done.stderr);
+    ExitCode::from(done.code)
 }
 
 const KEY_HOW: &str = "Gib den Schlüssel über die Standardeingabe, etwa: pbpaste | w3d login <werkzeug> oder w3d login <werkzeug> < schluessel.txt";

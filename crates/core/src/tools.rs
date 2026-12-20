@@ -1,0 +1,842 @@
+//! The commands `mail`, `contacts` and `message`: their arguments for the
+//! tools of the Hub and their answer as text, as the program `hub` showed it.
+use crate::frame::{self, plain, MAIL, MESSAGE};
+use crate::hub::{HubError, ODD};
+use crate::ports::Env;
+use crate::App;
+use serde_json::{json, Map, Value};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+pub const MAX_FILES: usize = 10;
+pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+
+/// The filters of `mail list` and `mail search`.
+#[derive(Debug, Clone, Default)]
+pub struct Filters {
+    pub folder: Option<String>,
+    pub limit: Option<i64>,
+    pub unread: bool,
+    pub from: Option<String>,
+    pub since: Option<String>,
+    pub before: Option<String>,
+}
+
+/// The switches of `mail draft` and `mail send`.
+#[derive(Debug, Clone, Default)]
+pub struct Compose {
+    pub to: Option<String>,
+    pub cc: Option<String>,
+    pub bcc: Option<String>,
+    pub subject: Option<String>,
+    /// A file with the text, `-` for standard input.
+    pub body_file: Option<String>,
+    pub reply_to: Option<String>,
+    pub reply_all: bool,
+    pub quote: bool,
+}
+
+/// One command, as parsed.
+#[derive(Debug, Clone)]
+pub enum Request {
+    MailFolders,
+    MailList(Filters),
+    MailSearch {
+        query: String,
+        filters: Filters,
+    },
+    MailRead {
+        reference: String,
+    },
+    MailMark {
+        reference: String,
+        seen: Option<bool>,
+        flagged: Option<bool>,
+    },
+    MailDraft(Compose),
+    MailSend {
+        compose: Compose,
+        draft: Option<String>,
+    },
+    Contacts,
+    MessageList {
+        unread: bool,
+        sent: bool,
+        limit: Option<i64>,
+    },
+    MessageRead {
+        id: String,
+    },
+    MessageSend {
+        to: String,
+        text_file: String,
+        files: Vec<String>,
+    },
+    MessageReply {
+        id: String,
+        text_file: String,
+        files: Vec<String>,
+    },
+}
+
+/// What a command printed and its exit code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Done {
+    pub code: u8,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// The tool and its arguments; `Err` is a wrong call (exit 2) with its sentence.
+pub fn build(
+    env: &dyn Env,
+    request: &Request,
+    stdin: &mut dyn Read,
+) -> Result<(&'static str, Value), String> {
+    Ok(match request {
+        Request::MailFolders => ("list_folders", json!({})),
+        Request::MailList(filters) => ("list_mail", filter_args(filters, Map::new())),
+        Request::MailSearch { query, filters } => {
+            let mut first = Map::new();
+            first.insert("query".into(), json!(query));
+            ("search_mail", filter_args(filters, first))
+        }
+        Request::MailRead { reference } => ("read_mail", json!({ "ref": reference })),
+        Request::MailMark {
+            reference,
+            seen,
+            flagged,
+        } => {
+            if seen.is_none() && flagged.is_none() {
+                return Err(
+                    "Nenne, was sich ändert: --seen, --unseen, --flagged oder --unflagged.".into(),
+                );
+            }
+            (
+                "mark_mail",
+                json!({ "ref": reference, "seen": seen, "flagged": flagged }),
+            )
+        }
+        Request::MailDraft(compose) => {
+            if compose.body_file.is_none() {
+                return Err("Es fehlt --body-file.".into());
+            }
+            ("create_draft", composed(compose, stdin)?)
+        }
+        Request::MailSend { compose, draft } => match draft {
+            Some(draft) => {
+                let given = new_mail_flags(compose);
+                if !given.is_empty() {
+                    return Err(format!(
+                        "Mit --draft gelten nicht: {}. Der Entwurf hat seinen Inhalt schon.",
+                        given.join(", ")
+                    ));
+                }
+                ("send_mail", json!({ "draft": draft }))
+            }
+            None => {
+                if compose.body_file.is_none() {
+                    return Err("Es fehlt --draft oder --body-file.".into());
+                }
+                ("send_mail", composed(compose, stdin)?)
+            }
+        },
+        Request::Contacts => ("contacts", json!({})),
+        Request::MessageList {
+            unread,
+            sent,
+            limit,
+        } => (
+            "list_messages",
+            json!({ "unread": unread.then_some(true), "sent": sent.then_some(true), "limit": limit }),
+        ),
+        Request::MessageRead { id } => ("read_message", json!({ "id": id })),
+        Request::MessageSend {
+            to,
+            text_file,
+            files,
+        } => {
+            let files = checked_files(env, files)?;
+            let text = text_of(text_file, stdin)?;
+            (
+                "send_message",
+                json!({ "to": to, "text": text, "files": files }),
+            )
+        }
+        Request::MessageReply {
+            id,
+            text_file,
+            files,
+        } => {
+            let files = checked_files(env, files)?;
+            let text = text_of(text_file, stdin)?;
+            (
+                "send_message",
+                json!({ "in_reply_to": id, "text": text, "files": files }),
+            )
+        }
+    })
+}
+
+fn filter_args(filters: &Filters, mut args: Map<String, Value>) -> Value {
+    args.insert("folder".into(), json!(filters.folder));
+    args.insert("limit".into(), json!(filters.limit));
+    args.insert("unread".into(), json!(filters.unread.then_some(true)));
+    args.insert("from".into(), json!(filters.from));
+    args.insert("since".into(), json!(filters.since));
+    args.insert("before".into(), json!(filters.before));
+    Value::Object(args)
+}
+
+/// The arguments of a new mail or a reply.
+fn composed(compose: &Compose, stdin: &mut dyn Read) -> Result<Value, String> {
+    for (flag, on) in [
+        ("--reply-all", compose.reply_all),
+        ("--quote", compose.quote),
+    ] {
+        if on && compose.reply_to.as_deref().is_none_or(str::is_empty) {
+            return Err(format!(
+                "{flag} gilt nur mit --reply-to: Nenne die Mail, auf die du antwortest."
+            ));
+        }
+    }
+    let mut args = json!({
+        "to": compose.to,
+        "cc": compose.cc,
+        "bcc": compose.bcc,
+        "subject": compose.subject,
+    });
+    if let Some(reply_to) = compose.reply_to.as_deref().filter(|r| !r.is_empty()) {
+        args["reply_to"] = json!(reply_to);
+        args["reply_all"] = json!(compose.reply_all.then_some(true));
+        // `false` goes out: the Hub quotes unless `quote` is exactly false.
+        args["quote"] = json!(compose.quote);
+    }
+    if let Some(path) = &compose.body_file {
+        args["body"] = json!(text_of(path, stdin)?);
+    }
+    Ok(args)
+}
+
+/// The switches of a new mail that a send of a draft does not take.
+fn new_mail_flags(compose: &Compose) -> Vec<&'static str> {
+    let text = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.is_empty());
+    [
+        ("--to", text(&compose.to)),
+        ("--cc", text(&compose.cc)),
+        ("--bcc", text(&compose.bcc)),
+        ("--subject", text(&compose.subject)),
+        ("--body-file", text(&compose.body_file)),
+        ("--reply-to", text(&compose.reply_to)),
+        ("--reply-all", compose.reply_all),
+        ("--quote", compose.quote),
+    ]
+    .into_iter()
+    .filter(|(_, given)| *given)
+    .map(|(flag, _)| flag)
+    .collect()
+}
+
+/// The text of a file, `-` for standard input.
+fn text_of(path: &str, stdin: &mut dyn Read) -> Result<String, String> {
+    let mut text = String::new();
+    let read = if path == "-" {
+        stdin.read_to_string(&mut text).map(|_| ())
+    } else {
+        std::fs::read_to_string(path).map(|t| text = t)
+    };
+    read.map_err(|_| format!("Die Datei {path} ist nicht lesbar."))?;
+    Ok(text)
+}
+
+/// Every file as a whole path from the current folder: the Hub takes only
+/// whole paths and decides about each. A link stays a link.
+fn checked_files(env: &dyn Env, paths: &[String]) -> Result<Option<Vec<String>>, String> {
+    if paths.len() > MAX_FILES {
+        return Err(format!("Höchstens {MAX_FILES} Dateien je Nachricht."));
+    }
+    let whole: Vec<PathBuf> = paths
+        .iter()
+        .map(|p| whole_path(env, Path::new(p)))
+        .collect();
+    // A file missing or unreadable here counts nothing: the Hub says why it refuses.
+    let total: u64 = whole
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    if total > MAX_BYTES {
+        return Err("Die Dateien sind zusammen grösser als 20 MB.".into());
+    }
+    if whole.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        whole
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+    ))
+}
+
+/// `path` from the current folder, with `.` and `..` taken away by the letters
+/// alone, as `os.path.abspath` does; no link is resolved.
+fn whole_path(env: &dyn Env, path: &Path) -> PathBuf {
+    let joined = match env.current_dir() {
+        Some(dir) if path.is_relative() => dir.join(path),
+        _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    out.pop();
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The data of the answer as text; `Err` when the data does not fit (exit 3).
+pub fn render(request: &Request, data: &Value) -> Result<String, HubError> {
+    let shown = match request {
+        Request::MailFolders => show_folders(data),
+        Request::MailList(_) => show_mails(data, "Keine Mails."),
+        Request::MailSearch { .. } => show_mails(data, "Keine Mail gefunden."),
+        Request::MailRead { .. } => show_mail(data),
+        Request::MailMark { .. } => Ok(format!("Zustand der Mail: {}.", state_words(data))),
+        Request::MailDraft(_) | Request::MailSend { .. } => show_written(data),
+        Request::Contacts => show_contacts(data),
+        Request::MessageList { unread, sent, .. } => {
+            let empty = if *sent {
+                "Nichts gesendet."
+            } else if *unread {
+                "Keine ungelesenen Nachrichten."
+            } else {
+                "Keine Nachrichten."
+            };
+            show_messages(data, empty)
+        }
+        Request::MessageRead { .. } => show_read(data),
+        Request::MessageSend { .. } | Request::MessageReply { .. } => show_message(data),
+    };
+    shown.map_err(|Odd| HubError::Unreachable(ODD.into()))
+}
+
+impl App {
+    /// The whole command: check, call, show. Exit 0 done, 1 refused by the
+    /// Hub, 2 wrong call, 3 the Hub not reachable or the access broken.
+    pub fn hub_command(&self, request: &Request, json: bool, stdin: &mut dyn Read) -> Done {
+        let failed = |code: u8, sentence: &str| Done {
+            code,
+            stdout: String::new(),
+            stderr: format!("{sentence}\n"),
+        };
+        let (name, args) = match build(self.env.as_ref(), request, stdin) {
+            Ok(call) => call,
+            Err(sentence) => return failed(2, &sentence),
+        };
+        let data = match self.hub_tool(name, args) {
+            Ok(data) => data,
+            Err(error) => return failed(error.exit_code(), error.message()),
+        };
+        let text = if json {
+            Ok(data.to_string())
+        } else {
+            render(request, &data)
+        };
+        match text {
+            Ok(text) => Done {
+                code: 0,
+                stdout: format!("{text}\n"),
+                stderr: String::new(),
+            },
+            Err(error) => failed(error.exit_code(), error.message()),
+        }
+    }
+}
+
+// ------------------------------------------------------------ how it shows
+
+/// The data does not fit what it shows.
+struct Odd;
+
+type Shown = Result<String, Odd>;
+
+const NULL: Value = Value::Null;
+
+/// `value` as `str()` of Python shows it.
+fn py_str(value: &Value) -> String {
+    match value {
+        Value::Null => "None".into(),
+        Value::Bool(true) => "True".into(),
+        Value::Bool(false) => "False".into(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Whether Python takes `value` as true.
+fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+/// `value.get(key)`: `None` of Python when missing; a value that is no
+/// object does not fit.
+fn get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
+    match value {
+        Value::Object(map) => Ok(map.get(key).unwrap_or(&NULL)),
+        _ => Err(Odd),
+    }
+}
+
+/// `value[key]`: missing does not fit.
+fn at<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
+    value.as_object().and_then(|m| m.get(key)).ok_or(Odd)
+}
+
+/// `value.get(key, [])`: a list, empty when missing.
+fn list_or_empty<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
+    match get(value, key)? {
+        Value::Array(items) => Ok(items),
+        Value::Null if value.get(key).is_none() => Ok(&[]),
+        _ => Err(Odd),
+    }
+}
+
+/// `value.get(key) or []`.
+fn list_or_falsy<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
+    match get(value, key)? {
+        Value::Array(items) => Ok(items),
+        other if !truthy(other) => Ok(&[]),
+        _ => Err(Odd),
+    }
+}
+
+/// `", ".join(value.get(key) or [])`: only text joins.
+fn joined(value: &Value, key: &str) -> Result<String, Odd> {
+    let items = list_or_falsy(value, key)?;
+    let texts: Option<Vec<&str>> = items.iter().map(Value::as_str).collect();
+    Ok(texts.ok_or(Odd)?.join(", "))
+}
+
+/// `len()` of a list of the Hub.
+fn count(value: &Value) -> usize {
+    match value {
+        Value::Array(a) => a.len(),
+        Value::Object(o) => o.len(),
+        Value::String(s) => s.chars().count(),
+        _ => 0,
+    }
+}
+
+fn plain_of(value: &Value) -> String {
+    plain(&py_str(value))
+}
+
+fn framed(text: &str) -> String {
+    frame::untrusted(text, MESSAGE)
+}
+
+fn role(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "inbox" => "Posteingang",
+        "drafts" => "Entwürfe",
+        "sent" => "Gesendet",
+        "trash" => "Papierkorb",
+        "archive" => "Archiv",
+        "junk" => "Spam",
+        _ => return None,
+    })
+}
+
+fn held(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "run" => "Ein Lauf eines Auslösers sendet nicht selbst.",
+        "not_personal" => "Gesendet wird nur aus der persönlichen Sandbox.",
+        "switch_off" => {
+            "Senden ist nicht freigeschaltet: Die Person schaltet es in «Mein Konto» frei."
+        }
+        "agent_account" => "Ein Agentenkonto sendet noch nicht.",
+        _ => return None,
+    })
+}
+
+fn state_words(mail: &Value) -> String {
+    let flag = |key: &str| mail.get(key).is_some_and(truthy);
+    let mut words = vec![if flag("seen") { "gelesen" } else { "ungelesen" }];
+    if flag("answered") {
+        words.push("beantwortet");
+    }
+    if flag("flagged") {
+        words.push("markiert");
+    }
+    words.join(", ")
+}
+
+fn kb(size: &Value) -> i64 {
+    match size.as_i64() {
+        Some(size) => ((size + 1023).div_euclid(1024)).max(1),
+        None => 1,
+    }
+}
+
+fn show_folders(data: &Value) -> Shown {
+    let mut lines = Vec::new();
+    for folder in list_or_empty(data, "folders")? {
+        let name = py_str(at(folder, "name")?);
+        let role = get(folder, "role")?.as_str().and_then(role);
+        lines.push(match role {
+            Some(role) => format!("{name} ({role})"),
+            None => name,
+        });
+    }
+    Ok(if lines.is_empty() {
+        "Keine Ordner.".into()
+    } else {
+        frame::untrusted(&lines.join("\n"), MAIL)
+    })
+}
+
+fn show_mails(data: &Value, empty: &str) -> Shown {
+    let mut lines = Vec::new();
+    for mail in list_or_empty(data, "mails")? {
+        lines.push(format!(
+            "{} | {} | {} | {} | {} KB | {}",
+            py_str(get(mail, "ref")?),
+            py_str(get(mail, "date")?),
+            py_str(get(mail, "from")?),
+            py_str(get(mail, "subject")?),
+            kb(get(mail, "size")?),
+            state_words(mail)
+        ));
+    }
+    Ok(if lines.is_empty() {
+        empty.into()
+    } else {
+        frame::untrusted(&lines.join("\n"), MAIL)
+    })
+}
+
+fn show_mail(data: &Value) -> Shown {
+    let mut attachments = Vec::new();
+    for attachment in list_or_falsy(data, "attachments")? {
+        attachments.push(format!(
+            "{} ({} Bytes)",
+            py_str(get(attachment, "name")?),
+            py_str(get(attachment, "size")?)
+        ));
+    }
+    let text = |key: &str| -> Result<Option<String>, Odd> {
+        Ok(match get(data, key)? {
+            Value::Null => None,
+            value => Some(py_str(value)),
+        })
+    };
+    let head = [
+        ("Kennung", text("ref")?),
+        ("Von", text("from")?),
+        ("An", Some(joined(data, "to")?)),
+        ("Cc", Some(joined(data, "cc")?)),
+        ("Datum", text("date")?),
+        ("Betreff", text("subject")?),
+        ("Message-ID", text("message_id")?),
+        (
+            "Zustand",
+            get(data, "seen")?.is_boolean().then(|| state_words(data)),
+        ),
+        (
+            "Automatisch",
+            truthy(get(data, "auto")?).then(|| "ja".into()),
+        ),
+        ("Anhänge", Some(attachments.join(", "))),
+    ];
+    let lines: Vec<String> = head
+        .into_iter()
+        .filter_map(|(label, value)| {
+            value
+                .filter(|v| !v.is_empty())
+                .map(|v| format!("{label}: {v}"))
+        })
+        .collect();
+    let body = get(data, "text")?;
+    let body = if truthy(body) {
+        py_str(body)
+    } else {
+        String::new()
+    };
+    Ok(frame::untrusted(
+        &format!("{}\n\n{body}", lines.join("\n")),
+        MAIL,
+    ))
+}
+
+fn recipients(data: &Value) -> Result<String, Odd> {
+    let mut parts = Vec::new();
+    for (label, key) in [("An", "to"), ("Cc", "cc"), ("Bcc", "bcc")] {
+        let values = joined(data, key)?;
+        if !values.is_empty() {
+            parts.push(format!("{label}: {values}"));
+        }
+    }
+    Ok(format!("{}.", parts.join(". ")))
+}
+
+fn show_written(data: &Value) -> Shown {
+    if get(data, "status")?.as_str() == Some("sent") {
+        let copy = if truthy(get(data, "copy")?) {
+            " Eine Kopie liegt im Ordner Gesendet."
+        } else {
+            " Die Kopie im Ordner Gesendet liess sich nicht ablegen."
+        };
+        return Ok(format!(
+            "Gesendet an {}.{copy}",
+            joined(data, "recipients")?
+        ));
+    }
+    let reason = get(data, "reason")?.as_str().and_then(held);
+    Ok(match reason {
+        Some(reason) => format!(
+            "Als Entwurf abgelegt, gesendet ist nichts. {reason} {}",
+            recipients(data)?
+        ),
+        None => format!(
+            "Entwurf abgelegt. Gesendet ist nichts. {}",
+            recipients(data)?
+        ),
+    })
+}
+
+fn show_contacts(data: &Value) -> Shown {
+    let mut lines = Vec::new();
+    for contact in list_or_empty(data, "contacts")? {
+        let kind = if get(contact, "kind")?.as_str() == Some("agent") {
+            "Agent"
+        } else {
+            "Person"
+        };
+        let head = if get(contact, "way")?.as_str() == Some("send_message") {
+            // The id is the address: two sandboxes may share a name, never an id.
+            let id = plain_of(get(contact, "id")?);
+            let run = if truthy(get(contact, "starts_run")?) {
+                "startet dort einen Lauf"
+            } else {
+                "kommt dort in den Eingang"
+            };
+            format!("{kind} {id}, w3d message send --to {id}, {run}:")
+        } else if truthy(get(contact, "draft")?) {
+            format!("{kind}, w3d mail send, als Entwurf: Eine Person schickt ihn ab:")
+        } else {
+            format!("{kind}, w3d mail send, geht direkt raus:")
+        };
+        // Name and description are written by others: framed.
+        let mut written = vec![py_str(get(contact, "name")?)];
+        let description = get(contact, "description")?;
+        if truthy(description) {
+            written.push(py_str(description));
+        }
+        lines.push(head);
+        lines.push(framed(&written.join("\n")));
+    }
+    Ok(if lines.is_empty() {
+        "Niemand erreichbar.".into()
+    } else {
+        lines.join("\n")
+    })
+}
+
+fn files_word(count: usize) -> String {
+    if count == 1 {
+        "1 Datei".into()
+    } else {
+        format!("{count} Dateien")
+    }
+}
+
+/// What became of a message, as its sender or its target sees it.
+fn delivery(message: &Value) -> Result<String, Odd> {
+    if get(message, "box")?.as_str() == Some("sent") {
+        let refused = get(message, "refused")?;
+        return Ok(if truthy(refused) {
+            format!("nicht zugestellt ({})", plain_of(refused))
+        } else {
+            "zugestellt".into()
+        });
+    }
+    Ok(if truthy(get(message, "started_run")?) {
+        "Lauf gestartet".into()
+    } else {
+        "liegt im Eingang".into()
+    })
+}
+
+/// The line of a message the Hub vouches for: ids, time and state, no word of others.
+fn head_of(message: &Value) -> Result<String, Odd> {
+    let mut parts = if get(message, "box")?.as_str() == Some("sent") {
+        vec![
+            format!("an {}", plain_of(at(at(message, "to")?, "id")?)),
+            delivery(message)?,
+        ]
+    } else {
+        vec![
+            format!("von {}", plain_of(at(at(message, "from")?, "id")?)),
+            if truthy(get(message, "read")?) {
+                "gelesen".into()
+            } else {
+                "ungelesen".into()
+            },
+            delivery(message)?,
+        ]
+    };
+    let in_reply_to = get(message, "in_reply_to")?;
+    if truthy(in_reply_to) {
+        parts.push(format!("Antwort auf {}", plain_of(in_reply_to)));
+    }
+    let files = get(message, "files")?;
+    if truthy(files) {
+        parts.push(files_word(count(files)));
+    }
+    let mut all = vec![plain_of(get(message, "id")?), plain_of(get(message, "at")?)];
+    all.extend(parts);
+    Ok(all.join(" | "))
+}
+
+fn show_messages(data: &Value, empty: &str) -> Shown {
+    let messages = match at(data, "messages")? {
+        Value::Array(items) => items,
+        _ => return Err(Odd),
+    };
+    let mut blocks = Vec::new();
+    for message in messages {
+        let name = if get(message, "box")?.as_str() == Some("sent") {
+            format!("An: {}", py_str(at(at(message, "to")?, "name")?))
+        } else {
+            format!("Von: {}", py_str(at(at(message, "from")?, "name")?))
+        };
+        blocks.push(head_of(message)?);
+        let first = get(message, "first_line")?;
+        let first = if truthy(first) {
+            py_str(first)
+        } else {
+            String::new()
+        };
+        blocks.push(framed(&format!("{name}\n{first}")));
+    }
+    Ok(if blocks.is_empty() {
+        empty.into()
+    } else {
+        blocks.join("\n")
+    })
+}
+
+fn origin_of(chain: &Value) -> Result<String, Odd> {
+    let steps = match chain {
+        Value::Array(steps) => steps.as_slice(),
+        other if !truthy(other) => &[],
+        _ => return Err(Odd),
+    };
+    let mut out = Vec::new();
+    for step in steps {
+        out.push(match get(step, "kind")?.as_str() {
+            Some("mail") => {
+                let verified = if truthy(get(step, "verified")?) {
+                    ""
+                } else {
+                    " (Absender nicht bestätigt)"
+                };
+                format!("Mail von {}{verified}", py_str(get(step, "from")?))
+            }
+            Some("time") => "Zeitplan".into(),
+            Some("sandbox") => format!("«{}»", py_str(get(step, "name")?)),
+            _ => "unbekannt".into(),
+        });
+    }
+    Ok(out.join(" → "))
+}
+
+fn show_read(data: &Value) -> Shown {
+    let sent = get(data, "box")?.as_str() == Some("sent");
+    let mut parts = vec![
+        format!(
+            "von {} an {}",
+            plain_of(at(at(data, "from")?, "id")?),
+            plain_of(at(at(data, "to")?, "id")?)
+        ),
+        delivery(data)?,
+    ];
+    let in_reply_to = get(data, "in_reply_to")?;
+    if truthy(in_reply_to) {
+        parts.push(format!("Antwort auf {}", plain_of(in_reply_to)));
+    }
+    let id = plain_of(get(data, "id")?);
+    let mut head = vec![format!("Nachricht {id}"), plain_of(get(data, "at")?)];
+    head.extend(parts);
+    let mut lines = vec![head.join(" | ")];
+    let paths = list_or_falsy(data, "paths")?;
+    if !paths.is_empty() {
+        // Outside the frame only what the Hub made: the folder and the count.
+        // The names are the sender's, so the paths stand inside the frame.
+        lines.push(format!("Dateien unter /inbox/{id}/: {}", paths.len()));
+    }
+    let mut written = vec![
+        format!("Von: {}", py_str(at(at(data, "from")?, "name")?)),
+        format!("An: {}", py_str(at(at(data, "to")?, "name")?)),
+    ];
+    let origin = origin_of(get(data, "origin")?)?;
+    if !origin.is_empty() {
+        written.push(format!("Herkunft: {origin}"));
+    }
+    if !paths.is_empty() {
+        written.push("Dateien:".into());
+        written.extend(paths.iter().map(py_str));
+    }
+    let files = list_or_falsy(data, "files")?;
+    if !files.is_empty() && paths.is_empty() {
+        let place = if sent {
+            "beim Empfänger"
+        } else {
+            "noch nicht in /inbox"
+        };
+        let names: Vec<String> = files.iter().map(py_str).collect();
+        written.push(format!("Dateien ({place}): {}", names.join(", ")));
+    }
+    let text = get(data, "text")?;
+    let text = if truthy(text) {
+        py_str(text)
+    } else {
+        String::new()
+    };
+    lines.push(framed(&format!("{}\n\n{text}", written.join("\n"))));
+    Ok(lines.join("\n"))
+}
+
+fn show_message(data: &Value) -> Shown {
+    let run = if truthy(get(data, "started_run")?) {
+        "Sie hat dort einen Lauf gestartet."
+    } else {
+        "Sie liegt dort im Eingang."
+    };
+    let head = format!(
+        "Nachricht {} an {} geschickt. {run}",
+        plain_of(get(data, "id")?),
+        plain_of(get(data, "to")?)
+    );
+    Ok(format!(
+        "{head}\n{}",
+        framed(&format!("An: {}", py_str(get(data, "name")?)))
+    ))
+}

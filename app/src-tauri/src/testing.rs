@@ -41,6 +41,16 @@ impl Env for TestEnv {
     fn set_user_path(&self, _entries: &[String]) -> Result<(), String> {
         Ok(())
     }
+    /// No variable: the tests of the app run as on a laptop.
+    fn var(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn dir_exists(&self, _path: &Path) -> bool {
+        false
+    }
+    fn current_dir(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// One start of a program, as the runner saw it.

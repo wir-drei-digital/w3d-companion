@@ -84,6 +84,18 @@ impl Env for RealEnv {
         dirs.iter().map(PathBuf::from).collect()
     }
 
+    fn var(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    fn dir_exists(&self, path: &std::path::Path) -> bool {
+        path.is_dir()
+    }
+
+    fn current_dir(&self) -> Option<PathBuf> {
+        std::env::current_dir().ok()
+    }
+
     #[cfg(unix)]
     fn host_name(&self) -> Option<String> {
         let mut buffer = [0u8; 256];
@@ -368,6 +380,9 @@ impl Http for UreqHttp {
             Method::Post => "POST",
         };
         let mut call = self.agent.request(method, &request.url);
+        if let Some(timeout) = request.timeout {
+            call = call.timeout(timeout);
+        }
         for (name, value) in &request.headers {
             call = call.set(name, value);
         }
