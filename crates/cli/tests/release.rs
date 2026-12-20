@@ -44,25 +44,52 @@ fn check_passes_on_the_repo() {
     );
 }
 
-#[test]
-fn check_names_a_version_that_differs() {
-    if !have_bash() {
-        eprintln!("bash fehlt, Test übersprungen");
-        return;
-    }
+/// A copy of the script and the three files with a version, in a temporary folder.
+fn copy() -> tempfile::TempDir {
     let real = repo();
     let copy = tempfile::tempdir().unwrap();
-    let root = copy.path();
     for file in [
         "release/build",
         "Cargo.toml",
         "app/package.json",
         "app/src-tauri/tauri.conf.json",
     ] {
-        let to = root.join(file);
+        let to = copy.path().join(file);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::copy(real.join(file), &to).unwrap();
     }
+    copy
+}
+
+#[test]
+fn check_refuses_a_version_outside_the_naming_rule() {
+    if !have_bash() {
+        eprintln!("bash fehlt, Test übersprungen");
+        return;
+    }
+    let copy = copy();
+    let cargo = copy.path().join("Cargo.toml");
+    let text = std::fs::read_to_string(&cargo).unwrap();
+    let own = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(text.contains(&own), "{text}");
+    std::fs::write(&cargo, text.replacen(&own, "version = \"1.0\"", 1)).unwrap();
+
+    let out = check(copy.path());
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("w3d_1.0_"), "{err}");
+    assert!(err.contains("passt nicht zur Regel"), "{err}");
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn check_names_a_version_that_differs() {
+    if !have_bash() {
+        eprintln!("bash fehlt, Test übersprungen");
+        return;
+    }
+    let copy = copy();
+    let root = copy.path();
     let package = root.join("app/package.json");
     let text = std::fs::read_to_string(&package).unwrap();
     let own = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));

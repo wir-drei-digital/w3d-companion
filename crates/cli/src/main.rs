@@ -175,8 +175,7 @@ fn main() -> ExitCode {
 
 fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
     match command {
-        // Answered in `main` before anything is built; kept here for the match.
-        Cmd::Version => print!("{}", Cli::command().render_version()),
+        Cmd::Version => unreachable!("answered in main"),
         Cmd::Mail { command } => return Ok(hub_command(app, tools::mail(command))),
         Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
         Cmd::Contacts { json } => {

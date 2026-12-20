@@ -102,24 +102,29 @@ check() {
 	version="$(version_of_workspace)"
 	[ -f "$root/app/package.json" ] || die "app/package.json fehlt."
 	[ -f "$root/app/src-tauri/tauri.conf.json" ] || die "app/src-tauri/tauri.conf.json fehlt."
+	for platform in $platforms; do
+		name="$(archive_name "$version" "${platform%_*}" "${platform#*_}")"
+		[[ "$name" =~ $name_rule ]] ||
+			die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
+	done
 	pkg="$(json_version "$root/app/package.json")"
 	conf="$(json_version "$root/app/src-tauri/tauri.conf.json")"
 	[ "$pkg" = "$version" ] ||
 		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/package.json sagt «$pkg»."
 	[ "$conf" = "$version" ] ||
 		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/src-tauri/tauri.conf.json sagt «$conf»."
-	for platform in $platforms; do
-		name="$(archive_name "$version" "${platform%_*}" "${platform#*_}")"
-		[[ "$name" =~ $name_rule ]] ||
-			die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
-	done
 	printf 'OK: Version %s, Archive w3d_%s_<os>_<arch>.tar.gz passen zur Regel.\n' "$version" "$version"
 }
 
 # --- building -------------------------------------------------------------
 
 work=""
+partial=""
+written=""
 cleanup() {
+	if [ -n "$partial" ] && [ -f "$partial" ]; then
+		rm -f -- "$partial"
+	fi
 	if [ -n "$work" ] && [ "$work" != "/" ] && [ -d "$work" ]; then
 		rm -rf -- "$work"
 	fi
@@ -129,6 +134,8 @@ trap cleanup EXIT
 # The time stamp of the archive entry: SOURCE_DATE_EPOCH, else the last commit.
 stamp_epoch() {
 	if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+		[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] ||
+			die "SOURCE_DATE_EPOCH muss eine Zahl in Sekunden sein, nicht «$SOURCE_DATE_EPOCH»."
 		printf '%s' "$SOURCE_DATE_EPOCH"
 	elif command -v git >/dev/null 2>&1 && git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
 		git -C "$root" log -1 --format=%ct
@@ -139,10 +146,10 @@ stamp_epoch() {
 
 touch_stamp() { # epoch file
 	local stamp
-	if stamp="$(TZ=UTC date -u -r "$1" +%Y%m%d%H%M.%S 2>/dev/null)"; then
-		:
+	if date --version >/dev/null 2>&1; then
+		stamp="$(TZ=UTC date -u -d "@$1" +%Y%m%d%H%M.%S)" # GNU date
 	else
-		stamp="$(TZ=UTC date -u -d "@$1" +%Y%m%d%H%M.%S)"
+		stamp="$(TZ=UTC date -u -r "$1" +%Y%m%d%H%M.%S)" # BSD date
 	fi
 	TZ=UTC touch -t "$stamp" "$2"
 }
@@ -161,6 +168,7 @@ pack() { # binary os arch version
 	chmod 0755 "$stage/w3d"
 	touch_stamp "$(stamp_epoch)" "$stage/w3d"
 	mkdir -p "$root/dist"
+	partial="$root/dist/$name.part"
 	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
 		tar -C "$stage" --format=ustar --owner=0 --group=0 --numeric-owner \
 			-cf - w3d | gzip -n -9 >"$root/dist/$name.part"
@@ -169,7 +177,9 @@ pack() { # binary os arch version
 			--uname '' --gname '' --numeric-owner --no-mac-metadata --no-xattrs --no-acls \
 			-cf - w3d | gzip -n -9 >"$root/dist/$name.part"
 	fi
-	mv -f "$root/dist/$name.part" "$root/dist/$name"
+	mv -f "$partial" "$root/dist/$name"
+	partial=""
+	written="$written $name"
 	say "Geschrieben: dist/$name"
 }
 
@@ -183,19 +193,20 @@ sha256_lines() { # files... (in the current directory)
 	fi
 }
 
-write_checksums() { # version
-	local version="$1" file found=0
+# Only the archives written in this run: an older one left in dist/ never
+# slips into a release.
+write_checksums() {
+	local file
 	cd "$root/dist"
 	set --
-	for file in w3d_"$version"_*.tar.gz; do
-		[ -f "$file" ] || continue
-		[[ "$file" =~ $name_rule ]] || continue
+	for file in $written; do
 		set -- "$@" "$file"
-		found=1
 	done
-	[ "$found" = 1 ] || die "In dist/ liegt kein Archiv für Version $version."
-	sha256_lines "$@" | LC_ALL=C sort -k2 >checksums.txt.part
-	mv -f checksums.txt.part checksums.txt
+	[ $# -gt 0 ] || die "In diesem Lauf ist kein Archiv entstanden."
+	partial="$root/dist/checksums.txt.part"
+	sha256_lines "$@" | LC_ALL=C sort -k2 >"$partial"
+	mv -f "$partial" checksums.txt
+	partial=""
 	cd "$root"
 	say "Geschrieben: dist/checksums.txt"
 }
@@ -204,7 +215,13 @@ build_macos() { # version
 	local version="$1" sysroot triple arch built=0
 	[ "$(uname -s)" = "Darwin" ] || die "macOS baue ich nur auf einem Mac."
 	command -v cargo >/dev/null 2>&1 || die "cargo fehlt, ohne Rust kann ich macOS nicht bauen."
+	command -v rustc >/dev/null 2>&1 || die "rustc fehlt, ohne Rust kann ich macOS nicht bauen."
 	sysroot="$(rustc --print sysroot)"
+	[ -n "$sysroot" ] && [ -d "$sysroot" ] || die "rustc nennt keinen Ordner seiner Bibliotheken (--print sysroot)."
+	# No path of this machine in the program (panic locations, crate sources).
+	local cargo_home="${CARGO_HOME:-$HOME/.cargo}" sep remap
+	sep="$(printf '\037')"
+	remap="--remap-path-prefix=$cargo_home=/cargo${sep}--remap-path-prefix=$sysroot=/rustc${sep}--remap-path-prefix=$root=/src"
 	for triple in aarch64-apple-darwin x86_64-apple-darwin; do
 		case "$triple" in
 		aarch64-*) arch=arm64 ;;
@@ -214,7 +231,7 @@ build_macos() { # version
 			say "Übersprungen: darwin/$arch, das Rust-Ziel $triple ist nicht installiert (rustup target add $triple)."
 			continue
 		fi
-		(cd "$root" && CARGO_PROFILE_RELEASE_STRIP=true \
+		(cd "$root" && CARGO_PROFILE_RELEASE_STRIP=true CARGO_ENCODED_RUSTFLAGS="$remap" \
 			cargo build -p w3d-cli --release --locked --target "$triple") ||
 			die "Der Bau für $triple ist gescheitert."
 		pack "$root/target/$triple/release/w3d" darwin "$arch" "$version"
@@ -306,4 +323,4 @@ if [ "$only" = "" ] || [ "$only" = "linux" ]; then
 	fi
 fi
 [ "$built_any" = 1 ] || die "Nichts gebaut: Auf diesem Rechner geht weder macOS noch Linux."
-write_checksums "$version"
+write_checksums

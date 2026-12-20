@@ -15,7 +15,13 @@ The version comes from `[workspace.package]` in `Cargo.toml`. Each archive holds
 entry, the program `w3d` at its root with mode 0755, owner 0/0 without names, the time of the last
 commit (or `SOURCE_DATE_EPOCH`) and gzip without name or time, so the same commit gives the same
 archive. The binaries are stripped: the release builds set `CARGO_PROFILE_RELEASE_STRIP=true`, the
-`Cargo.toml` profile stays as it is for the app.
+`Cargo.toml` profile stays as it is for the app. The macOS build also maps the paths of the build
+machine (`$CARGO_HOME`, the Rust sysroot, the repo) to `/cargo`, `/rustc` and `/src` with
+`--remap-path-prefix` (through `CARGO_ENCODED_RUSTFLAGS`), so no home folder ends up in the
+program; the Linux build runs in the container, where the paths say nothing about anyone.
+
+`checksums.txt` covers only the archives written in this run; an older archive left in `dist/`
+is not listed.
 
 ## Use
 

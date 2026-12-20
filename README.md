@@ -44,8 +44,11 @@ shasum -a 256 -c --ignore-missing checksums.txt    # macOS
 sha256sum -c --ignore-missing checksums.txt        # Linux
 tar -xzf w3d_<version>_<os>_<arch>.tar.gz          # gives the single file w3d
 mkdir -p ~/.icm/bin && mv w3d ~/.icm/bin/          # or any folder on your path
-w3d version
+~/.icm/bin/w3d version
 ```
+
+To call it as plain `w3d`, put `~/.icm/bin` on your path (for zsh:
+`echo 'export PATH="$HOME/.icm/bin:$PATH"' >> ~/.zshrc`). The app does that for you when it starts.
 
 The Linux programs are static and run on any distribution. The macOS programs are not signed: one
 downloaded in a browser is stopped on the first start until you allow it under System Settings,
