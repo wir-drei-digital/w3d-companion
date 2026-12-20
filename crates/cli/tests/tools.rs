@@ -580,3 +580,304 @@ fn whoami_says_when_the_hub_does_not_know_the_tool_yet() {
         stdout(&out)
     );
 }
+
+/// Runs `args` against the stub and gives the tool path and body it sent.
+fn sent(stub: &Stub, pod: &Pod, args: &[&str]) -> (String, Value) {
+    let before = stub.calls().len();
+    let out = pod.w3d(args);
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+    assert_eq!(stub.calls().len(), before + 1, "{args:?}");
+    let call = stub.last();
+    assert_eq!(call.authorization, Some(format!("Bearer {KEY}")));
+    (call.path, call.body)
+}
+
+#[test]
+fn each_command_sends_its_tool_and_its_arguments() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    let body = pod.file("body.txt", "Hallo Anna\n");
+    let body = body.to_str().unwrap();
+    let text = pod.file("text.txt", "Kannst du das ansehen?");
+    let text = text.to_str().unwrap();
+    pod.file("a.txt", "a");
+    let here = std::fs::canonicalize(pod.dir.path()).unwrap();
+    let a = here.join("a.txt");
+    let a = a.to_str().unwrap();
+    let tool = |name: &str| format!("/pod/v1/tools/{name}");
+
+    let cases: Vec<(Vec<&str>, &str, Value)> = vec![
+        (vec!["mail", "folders"], "list_folders", json!({})),
+        (
+            vec![
+                "mail",
+                "list",
+                "--folder",
+                "Archiv",
+                "--limit",
+                "5",
+                "--unread",
+                "--from",
+                "anna@test.invalid",
+                "--since",
+                "2026-12-01",
+                "--before",
+                "2026-12-10",
+            ],
+            "list_mail",
+            json!({"folder": "Archiv", "limit": 5, "unread": true, "from": "anna@test.invalid", "since": "2026-12-01", "before": "2026-12-10"}),
+        ),
+        (
+            vec!["mail", "search", "Offerte", "--folder", "INBOX"],
+            "search_mail",
+            json!({"query": "Offerte", "folder": "INBOX"}),
+        ),
+        (
+            vec!["mail", "read", "INBOX/42"],
+            "read_mail",
+            json!({"ref": "INBOX/42"}),
+        ),
+        (
+            vec!["mail", "mark", "INBOX/42", "--seen", "--unflagged"],
+            "mark_mail",
+            json!({"ref": "INBOX/42", "seen": true, "flagged": false}),
+        ),
+        (
+            vec![
+                "mail",
+                "draft",
+                "--to",
+                "anna@test.invalid",
+                "--cc",
+                "ben@test.invalid",
+                "--subject",
+                "Termin",
+                "--body-file",
+                body,
+            ],
+            "create_draft",
+            json!({"to": "anna@test.invalid", "cc": "ben@test.invalid", "subject": "Termin", "body": "Hallo Anna\n"}),
+        ),
+        (
+            vec![
+                "mail",
+                "draft",
+                "--reply-to",
+                "INBOX/42",
+                "--reply-all",
+                "--quote",
+                "--body-file",
+                body,
+            ],
+            "create_draft",
+            json!({"reply_to": "INBOX/42", "reply_all": true, "quote": true, "body": "Hallo Anna\n"}),
+        ),
+        (
+            vec![
+                "mail",
+                "send",
+                "--to",
+                "anna@test.invalid",
+                "--subject",
+                "Termin",
+                "--body-file",
+                body,
+            ],
+            "send_mail",
+            json!({"to": "anna@test.invalid", "subject": "Termin", "body": "Hallo Anna\n"}),
+        ),
+        (
+            vec![
+                "mail",
+                "send",
+                "--reply-to",
+                "INBOX/42",
+                "--reply-all",
+                "--quote",
+                "--body-file",
+                body,
+            ],
+            "send_mail",
+            json!({"reply_to": "INBOX/42", "reply_all": true, "quote": true, "body": "Hallo Anna\n"}),
+        ),
+        (
+            vec![
+                "mail",
+                "send",
+                "--reply-to",
+                "INBOX/42",
+                "--body-file",
+                body,
+            ],
+            "send_mail",
+            json!({"reply_to": "INBOX/42", "quote": false, "body": "Hallo Anna\n"}),
+        ),
+        (
+            vec!["mail", "send", "--draft", "Drafts/7"],
+            "send_mail",
+            json!({"draft": "Drafts/7"}),
+        ),
+        (vec!["contacts"], "contacts", json!({})),
+        (
+            vec![
+                "message",
+                "send",
+                "--to",
+                "sbx_verkauf",
+                "--text-file",
+                text,
+                "--file",
+                "a.txt",
+            ],
+            "send_message",
+            json!({"to": "sbx_verkauf", "text": "Kannst du das ansehen?", "files": [a]}),
+        ),
+        (
+            vec![
+                "message",
+                "reply",
+                "msg_12",
+                "--text-file",
+                text,
+                "--file",
+                "a.txt",
+            ],
+            "send_message",
+            json!({"in_reply_to": "msg_12", "text": "Kannst du das ansehen?", "files": [a]}),
+        ),
+        (
+            vec!["message", "read", "msg_12"],
+            "read_message",
+            json!({"id": "msg_12"}),
+        ),
+    ];
+    for (args, name, body) in cases {
+        // Every command goes with --json: the body matters here, not the text.
+        let mut args = args;
+        args.push("--json");
+        let (path, sent_body) = sent(&stub, &pod, &args);
+        assert_eq!(path, tool(name), "{args:?}");
+        assert_eq!(sent_body, body, "{args:?}");
+    }
+
+    stub.answer(200, r#"{"data": {"messages": []}}"#);
+    for (args, body) in [
+        (vec!["message", "list"], json!({})),
+        (
+            vec!["message", "list", "--unread", "--sent", "--limit", "3"],
+            json!({"unread": true, "sent": true, "limit": 3}),
+        ),
+    ] {
+        let (path, sent_body) = sent(&stub, &pod, &args);
+        assert_eq!(path, tool("list_messages"), "{args:?}");
+        assert_eq!(sent_body, body, "{args:?}");
+    }
+}
+
+#[test]
+fn bcc_unseen_flagged_and_body_file_dash_reach_the_hub() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    let body = pod.file("body.txt", "Hallo Anna\n");
+    let body = body.to_str().unwrap();
+    let (_, sent_body) = sent(
+        &stub,
+        &pod,
+        &[
+            "mail",
+            "draft",
+            "--to",
+            "anna@test.invalid",
+            "--bcc",
+            "chef@test.invalid",
+            "--body-file",
+            body,
+            "--json",
+        ],
+    );
+    assert_eq!(
+        sent_body,
+        json!({"to": "anna@test.invalid", "bcc": "chef@test.invalid", "body": "Hallo Anna\n"})
+    );
+    let (_, sent_body) = sent(
+        &stub,
+        &pod,
+        &[
+            "mail",
+            "mark",
+            "INBOX/42",
+            "--unseen",
+            "--flagged",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        sent_body,
+        json!({"ref": "INBOX/42", "seen": false, "flagged": true})
+    );
+
+    let mut child = pod
+        .command(&[
+            "mail",
+            "send",
+            "--to",
+            "anna@test.invalid",
+            "--body-file",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Aus der Eingabe\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stub.last().body,
+        json!({"to": "anna@test.invalid", "body": "Aus der Eingabe\n"})
+    );
+}
+
+#[test]
+fn on_a_device_body_file_dash_is_refused_without_waiting_for_input() {
+    let pod = Pod::new("http://127.0.0.1:9");
+    // No HUB_DIR: a device. Standard input stays open and is never written.
+    let mut child = pod
+        .command(&["message", "send", "--to", "sbx_b", "--text-file", "-"])
+        .env_remove("HUB_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _open = child.stdin.take();
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1));
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("w3d waited for standard input on a device");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(
+        err,
+        "Mail und Nachrichten gehen vom Laptop noch nicht über w3d.\n"
+    );
+}

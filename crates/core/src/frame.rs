@@ -14,15 +14,36 @@ pub fn untrusted(text: &str, tag: &str) -> String {
 }
 
 /// A value the Hub made (an id, a time, a code), shown outside a frame on one
-/// line: a control character in it shows the whole value as a JSON string, and
-/// a tag of either frame in it is defused. Never for anything others wrote.
+/// line: a control character in it (C0, DEL, C1, a line or paragraph separator,
+/// a bidi control) shows the whole value as a JSON string with each such
+/// character as `\uXXXX`, and a tag of either frame in it is defused.
 pub fn plain(text: &str) -> String {
-    let escaped = if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
-        serde_json::to_string(text).unwrap_or_default()
+    let escaped = if text.chars().any(hidden) {
+        let json = serde_json::to_string(text).unwrap_or_default();
+        // serde escapes C0 only: the rest of the hidden characters by hand.
+        let mut out = String::with_capacity(json.len());
+        for c in json.chars() {
+            if hidden(c) {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            } else {
+                out.push(c);
+            }
+        }
+        out
     } else {
         text.to_string()
     };
     defuse(&escaped, &[MAIL, MESSAGE])
+}
+
+/// A character that moves the cursor, steers a terminal or turns the reading
+/// direction: control characters, U+2028, U+2029 and the bidi controls.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 /// Every `<` that opens a tag of one of these names becomes `&lt;`: spaces and

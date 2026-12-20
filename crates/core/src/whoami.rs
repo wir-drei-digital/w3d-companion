@@ -382,7 +382,7 @@ pub fn text(who: &Whoami) -> String {
         lines.push(format!(
             "ICM: {}{version} ({})",
             printable(&icm.name),
-            icm.path.display()
+            printable(&icm.path.display().to_string())
         ));
     }
     if let Some((ready, open)) = who.tools {

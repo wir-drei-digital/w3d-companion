@@ -35,7 +35,7 @@ pub enum Method {
     Post,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpRequest {
     pub method: Method,
     pub url: String,
@@ -45,6 +45,30 @@ pub struct HttpRequest {
     /// The most this one exchange may take; `None` keeps the limits of the
     /// implementation.
     pub timeout: Option<std::time::Duration>,
+}
+
+/// Written by hand: the value of an `authorization` header shows as `***`.
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&str, &str)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                if name.eq_ignore_ascii_case("authorization") {
+                    (name.as_str(), "***")
+                } else {
+                    (name.as_str(), value.as_str())
+                }
+            })
+            .collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .field("body", &self.body)
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -305,6 +329,20 @@ mod tests {
             body: Box::new(std::io::Cursor::new(b"ok".to_vec())),
         };
         assert_eq!(response.read_all().unwrap(), b"ok");
+    }
+
+    #[test]
+    fn debug_of_a_request_masks_the_authorization_header() {
+        let key = "pod-key-made-up-for-the-test";
+        for name in ["authorization", "Authorization", "AUTHORIZATION"] {
+            let request = HttpRequest::get("http://hub.test.invalid/x")
+                .header(name, format!("Bearer {key}"))
+                .header("x-w3d-run", "run_1");
+            let shown = format!("{request:?}");
+            assert!(!shown.contains(key), "{shown}");
+            assert!(shown.contains("***"), "{shown}");
+            assert!(shown.contains("run_1"), "{shown}");
+        }
     }
 
     #[test]

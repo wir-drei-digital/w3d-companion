@@ -1,8 +1,8 @@
 //! The commands `mail`, `contacts` and `message`: their arguments for the
 //! tools of the Hub and their answer as text, as the program `hub` showed it.
 use crate::frame::{self, plain, MAIL, MESSAGE};
-use crate::hub::{HubError, ODD};
-use crate::ports::Env;
+use crate::hub::{self, Environment, HubError, ODD};
+use crate::ports::{printable, Env};
 use crate::App;
 use serde_json::{json, Map, Value};
 use std::io::Read;
@@ -93,6 +93,21 @@ pub fn build(
     request: &Request,
     stdin: &mut dyn Read,
 ) -> Result<(&'static str, Value), String> {
+    build_reading(env, request, &mut Texts::Read(stdin))
+}
+
+/// Where the text of `--body-file` and `--text-file` comes from.
+enum Texts<'a> {
+    Read(&'a mut dyn Read),
+    /// On a device nothing goes out: no file and no standard input is read.
+    Skip,
+}
+
+fn build_reading(
+    env: &dyn Env,
+    request: &Request,
+    stdin: &mut Texts,
+) -> Result<(&'static str, Value), String> {
     Ok(match request {
         Request::MailFolders => ("list_folders", json!({})),
         Request::MailList(filters) => ("list_mail", filter_args(filters, Map::new())),
@@ -123,7 +138,7 @@ pub fn build(
             }
             ("create_draft", composed(compose, stdin)?)
         }
-        Request::MailSend { compose, draft } => match draft {
+        Request::MailSend { compose, draft } => match draft.as_deref().filter(|d| !d.is_empty()) {
             Some(draft) => {
                 let given = new_mail_flags(compose);
                 if !given.is_empty() {
@@ -189,7 +204,7 @@ fn filter_args(filters: &Filters, mut args: Map<String, Value>) -> Value {
 }
 
 /// The arguments of a new mail or a reply.
-fn composed(compose: &Compose, stdin: &mut dyn Read) -> Result<Value, String> {
+fn composed(compose: &Compose, stdin: &mut Texts) -> Result<Value, String> {
     for (flag, on) in [
         ("--reply-all", compose.reply_all),
         ("--quote", compose.quote),
@@ -238,7 +253,11 @@ fn new_mail_flags(compose: &Compose) -> Vec<&'static str> {
 }
 
 /// The text of a file, `-` for standard input.
-fn text_of(path: &str, stdin: &mut dyn Read) -> Result<String, String> {
+fn text_of(path: &str, stdin: &mut Texts) -> Result<String, String> {
+    let stdin = match stdin {
+        Texts::Read(stdin) => stdin,
+        Texts::Skip => return Ok(String::new()),
+    };
     let mut text = String::new();
     let read = if path == "-" {
         stdin.read_to_string(&mut text).map(|_| ())
@@ -339,13 +358,23 @@ impl App {
             stdout: String::new(),
             stderr: format!("{sentence}\n"),
         };
-        let (name, args) = match build(self.env.as_ref(), request, stdin) {
+        // On a device the call is refused anyway: read no file and no input.
+        let mut texts = match hub::environment(self.env.as_ref()) {
+            Environment::Device => Texts::Skip,
+            Environment::Sandbox => Texts::Read(stdin),
+        };
+        let (name, args) = match build_reading(self.env.as_ref(), request, &mut texts) {
             Ok(call) => call,
             Err(sentence) => return failed(2, &sentence),
         };
         let data = match self.hub_tool(name, args) {
             Ok(data) => data,
-            Err(error) => return failed(error.exit_code(), error.message()),
+            // The sentence may come from the Hub: no control character reaches
+            // the terminal.
+            Err(error) => {
+                let sentence = printable(&error.message().replace('\n', " "));
+                return failed(error.exit_code(), &sentence);
+            }
         };
         let text = if json {
             Ok(data.to_string())
@@ -429,8 +458,18 @@ fn list_or_falsy<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
 
 /// `", ".join(value.get(key) or [])`: only text joins.
 fn joined(value: &Value, key: &str) -> Result<String, Odd> {
+    joined_with(value, key, str::to_string)
+}
+
+/// Addresses outside a frame, each through `plain`: in a reply to all they
+/// come from the original mail, written by others. The Python showed them raw.
+fn addresses(value: &Value, key: &str) -> Result<String, Odd> {
+    joined_with(value, key, plain)
+}
+
+fn joined_with(value: &Value, key: &str, show: fn(&str) -> String) -> Result<String, Odd> {
     let items = list_or_falsy(value, key)?;
-    let texts: Option<Vec<&str>> = items.iter().map(Value::as_str).collect();
+    let texts: Option<Vec<String>> = items.iter().map(|v| v.as_str().map(show)).collect();
     Ok(texts.ok_or(Odd)?.join(", "))
 }
 
@@ -490,7 +529,7 @@ fn state_words(mail: &Value) -> String {
 
 fn kb(size: &Value) -> i64 {
     match size.as_i64() {
-        Some(size) => ((size + 1023).div_euclid(1024)).max(1),
+        Some(size) => (size.saturating_add(1023).div_euclid(1024)).max(1),
         None => 1,
     }
 }
@@ -588,7 +627,7 @@ fn show_mail(data: &Value) -> Shown {
 fn recipients(data: &Value) -> Result<String, Odd> {
     let mut parts = Vec::new();
     for (label, key) in [("An", "to"), ("Cc", "cc"), ("Bcc", "bcc")] {
-        let values = joined(data, key)?;
+        let values = addresses(data, key)?;
         if !values.is_empty() {
             parts.push(format!("{label}: {values}"));
         }
@@ -605,7 +644,7 @@ fn show_written(data: &Value) -> Shown {
         };
         return Ok(format!(
             "Gesendet an {}.{copy}",
-            joined(data, "recipients")?
+            addresses(data, "recipients")?
         ));
     }
     let reason = get(data, "reason")?.as_str().and_then(held);

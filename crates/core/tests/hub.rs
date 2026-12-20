@@ -324,7 +324,10 @@ fn a_404_unknown_tool_is_its_own_refusal_with_exit_1() {
         ),
     );
     let error = world.app().hub_tool("whoami", json!({})).unwrap_err();
-    assert_eq!(error, HubError::UnknownTool("Unbekanntes Werkzeug.".into()));
+    assert_eq!(
+        error,
+        HubError::UnknownTool(Some("Unbekanntes Werkzeug.".into()))
+    );
     assert_eq!(error.exit_code(), 1);
     assert_eq!(error.message(), "Unbekanntes Werkzeug.");
 }

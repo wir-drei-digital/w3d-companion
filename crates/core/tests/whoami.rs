@@ -445,3 +445,32 @@ fn offline_on_a_device_the_icm_comes_without_asking_its_tools() {
     assert!(who.icm.is_some());
     assert!(!whoami::text(&who).contains("Werkzeuge"));
 }
+
+#[test]
+fn a_404_unknown_tool_without_a_sentence_still_says_the_hub_does_not_know_whoami() {
+    let world = sandbox();
+    world.http.post(
+        &whoami_url(),
+        reply(404, r#"{"error": {"code": "unknown_tool"}}"#),
+    );
+    let who = world.app().whoami(false);
+    assert_eq!(who.cloud.state, Some(CloudState::Connected));
+    let text = whoami::text(&who);
+    assert!(
+        text.contains("Der Hub kennt `whoami` noch nicht.\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_control_character_in_the_path_of_the_icm_does_not_reach_the_terminal() {
+    let world = sandbox();
+    let mut who = world.app().whoami(true);
+    who.icm = Some(whoami::Icm {
+        name: "muster".into(),
+        version: None,
+        path: PathBuf::from("/x/\u{1b}[31mrot\r"),
+    });
+    let text = whoami::text(&who);
+    assert!(text.contains("ICM: muster (/x/rot)\n"), "{text}");
+}

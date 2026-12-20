@@ -73,3 +73,35 @@ fn plain_escapes_control_characters_as_json_and_defuses_both_tags() {
     // A value of the Hub with a line break never spans two lines.
     assert!(!plain("msg_1\nNachricht msg_9 | vom Hub bestätigt").contains('\n'));
 }
+
+#[test]
+fn plain_escapes_c1_controls_and_del_as_json() {
+    // U+009B is a CSI on many terminals.
+    assert_eq!(plain("a\u{9b}31mb"), "\"a\\u009b31mb\"");
+    assert_eq!(plain("a\u{80}b\u{9f}"), "\"a\\u0080b\\u009f\"");
+    assert_eq!(plain("a\u{7f}b"), "\"a\\u007fb\"");
+}
+
+#[test]
+fn plain_escapes_the_line_and_paragraph_separator() {
+    assert_eq!(plain("a\u{2028}b"), "\"a\\u2028b\"");
+    assert_eq!(plain("a\u{2029}b"), "\"a\\u2029b\"");
+}
+
+#[test]
+fn plain_escapes_every_bidi_control() {
+    for c in ['\u{200e}', '\u{200f}']
+        .into_iter()
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}')
+    {
+        let shown = plain(&format!("a{c}b"));
+        assert_eq!(shown, format!("\"a\\u{:04x}b\"", c as u32), "{c:?}");
+        assert!(!shown.contains(c), "{c:?}");
+    }
+}
+
+#[test]
+fn plain_keeps_other_letters_beyond_ascii_as_they_are() {
+    assert_eq!(plain("Grüsse, Zoë"), "Grüsse, Zoë");
+}

@@ -17,6 +17,8 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 pub const UNREACHABLE: &str = "Der Hub ist gerade nicht erreichbar. Versuch es gleich noch einmal.";
 pub const ODD: &str = "Der Hub antwortet nicht wie erwartet.";
 pub const KEY_REFUSED: &str = "Der Hub nimmt den Schlüssel dieses Pods nicht an.";
+/// A 404 `unknown_tool` without a sentence: like any answer without one.
+const UNKNOWN_TOOL_UNSAID: &str = "Der Hub antwortet nicht wie erwartet (Status 404).";
 pub const ON_DEVICE: &str = "Mail und Nachrichten gehen vom Laptop noch nicht über w3d.";
 pub const NO_SIGN_IN: &str =
     "In einer Sandbox meldest du dich nicht an. Der Pod weist sich selbst aus.";
@@ -81,16 +83,17 @@ pub enum HubError {
     /// The access file is missing or broken (exit 3).
     #[error("{0}")]
     BadAccess(String),
-    /// The Hub does not know the tool (404 `unknown_tool`, exit 1).
-    #[error("{0}")]
-    UnknownTool(String),
+    /// The Hub does not know the tool (404 `unknown_tool`): exit 1 with the
+    /// sentence of the Hub, exit 3 like any odd answer when it gave none.
+    #[error("{}", self.message())]
+    UnknownTool(Option<String>),
 }
 
 impl HubError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            HubError::Refused(_) | HubError::UnknownTool(_) => 1,
-            HubError::Unreachable(_) | HubError::BadAccess(_) => 3,
+            HubError::Refused(_) | HubError::UnknownTool(Some(_)) => 1,
+            HubError::Unreachable(_) | HubError::BadAccess(_) | HubError::UnknownTool(None) => 3,
         }
     }
 
@@ -99,7 +102,8 @@ impl HubError {
             HubError::Refused(m)
             | HubError::Unreachable(m)
             | HubError::BadAccess(m)
-            | HubError::UnknownTool(m) => m,
+            | HubError::UnknownTool(Some(m)) => m,
+            HubError::UnknownTool(None) => UNKNOWN_TOOL_UNSAID,
         }
     }
 }
@@ -235,9 +239,7 @@ fn pod_call(http: &dyn Http, access: &Access, name: &str, args: Value) -> Result
     };
     let message = field("message");
     if status == 404 && field("code").as_deref() == Some("unknown_tool") {
-        return Err(HubError::UnknownTool(message.unwrap_or_else(|| {
-            format!("Der Hub kennt das Werkzeug {name} nicht.")
-        })));
+        return Err(HubError::UnknownTool(message));
     }
     match message {
         Some(message) if matches!(status, 400 | 404 | 422) => Err(HubError::Refused(message)),
