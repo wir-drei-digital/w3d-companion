@@ -12,11 +12,11 @@ use w3d_core::cloud::{CloudStatus, Credential, ACCOUNT, SERVICE};
 use w3d_core::loopback::{base64url, bind, challenge, device_name};
 use w3d_core::ports::Method;
 
-const HUB: &str = "https://muster.wirdrei.cloud";
+const HUB: &str = "https://hub.example.com";
 const CODE: &str = "code-SECRET-123";
 const ACCESS: &str = "access-AAA";
 const REFRESH: &str = "refresh-AAA";
-const ME: &str = r#"{"name":"Anna Muster","email":"anna@muster.ch","device":{"id":"dev_1","name":"annas-macbook","kind":"desktop","credential":"app"}}"#;
+const ME: &str = r#"{"name":"Anna Muster","email":"anna@example.com","device":{"id":"dev_1","name":"annas-macbook","kind":"desktop","credential":"app"}}"#;
 
 fn redeem_url() -> String {
     format!("{HUB}/api/auth/device/redeem")
@@ -101,7 +101,7 @@ fn the_challenge_is_the_s256_of_the_verifier() {
 fn the_address_carries_port_state_challenge_and_the_name_of_this_machine() {
     let world = World::new();
     let app = world.app();
-    let start = app.cloud_browser_start("muster.wirdrei.cloud").unwrap();
+    let start = app.cloud_browser_start("hub.example.com").unwrap();
     assert_eq!(start.origin, HUB);
     assert_eq!(start.manual_url, None, "the browser opened");
     let url = opened(&world);
@@ -388,7 +388,7 @@ fn without_a_browser_the_address_is_given_to_open_by_hand() {
 fn only_https_or_this_machine_opens_in_the_browser() {
     let world = World::new();
     let app = world.app();
-    assert!(app.cloud_browser_start("http://x.wirdrei.cloud").is_err());
+    assert!(app.cloud_browser_start("http://x.example.com").is_err());
     assert!(world.browser.opened.lock().unwrap().is_empty());
     app.cloud_browser_start("http://localhost:4000").unwrap();
     assert!(world
@@ -446,7 +446,7 @@ fn status_names_the_person_from_api_me_and_never_a_token() {
         .iter()
         .any(|(k, v)| k == "authorization" && v == &format!("Bearer {ACCESS}")));
     assert!(
-        matches!(&status, CloudStatus::Connected { person: Some(p), .. } if p.email == "anna@muster.ch")
+        matches!(&status, CloudStatus::Connected { person: Some(p), .. } if p.email == "anna@example.com")
     );
 
     // A new start of w3d renews first, then asks who.
@@ -532,7 +532,7 @@ fn the_list_of_icms_comes_with_the_app_token() {
         &icms,
         reply(
             200,
-            r#"{"data":[{"id":"i1","type":"icm","attributes":{"name":"Muster Bau","remote_url":"https://git.muster.ch/m/plan.git"}}]}"#,
+            r#"{"data":[{"id":"i1","type":"icm","attributes":{"name":"Muster Bau","remote_url":"https://git.example.com/m/plan.git"}}]}"#,
         ),
     );
     let list = app.cloud_icms().unwrap();
