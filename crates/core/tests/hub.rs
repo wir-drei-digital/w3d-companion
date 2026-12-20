@@ -312,3 +312,19 @@ fn in_a_sandbox_the_local_commands_answer_with_their_sentence() {
     assert_eq!(hub::refuse_local(&device.env, Local::Tools), None);
     assert_eq!(world.secrets.asked.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_404_unknown_tool_is_its_own_refusal_with_exit_1() {
+    let (world, _) = sandbox();
+    world.http.post(
+        &tool_url("whoami"),
+        reply(
+            404,
+            r#"{"error": {"code": "unknown_tool", "message": "Unbekanntes Werkzeug."}}"#,
+        ),
+    );
+    let error = world.app().hub_tool("whoami", json!({})).unwrap_err();
+    assert_eq!(error, HubError::UnknownTool("Unbekanntes Werkzeug.".into()));
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.message(), "Unbekanntes Werkzeug.");
+}

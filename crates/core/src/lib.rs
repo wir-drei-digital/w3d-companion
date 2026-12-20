@@ -15,6 +15,7 @@ pub mod real;
 pub mod release;
 pub mod status;
 pub mod tools;
+pub mod whoami;
 
 use config::{Cache, Config};
 use manifest::{Entry, Manifest};

@@ -84,6 +84,15 @@ enum Cmd {
         #[command(subcommand)]
         command: tools::MessageCmd,
     },
+    /// Wo w3d läuft, für wen, mit welcher Cloud und welchem ICM.
+    Whoami {
+        /// Eine Zeile JSON.
+        #[arg(long)]
+        json: bool,
+        /// Nur der lokale Teil: kein Aufruf über das Netz.
+        #[arg(long)]
+        offline: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -163,6 +172,17 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
         Cmd::Contacts { json } => {
             return Ok(hub_command(app, (w3d_core::tools::Request::Contacts, json)))
+        }
+        Cmd::Whoami { json, offline } => {
+            let who = app.whoami(offline);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&who).expect("whoami serializes")
+                );
+            } else {
+                print!("{}", w3d_core::whoami::text(&who));
+            }
         }
         Cmd::Icm {
             command: IcmCmd::Use { folder },

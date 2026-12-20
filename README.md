@@ -59,11 +59,46 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d cloud disconnect` | signs this machine out at the cloud and forgets the token; says so when the cloud cannot be reached |
 | `w3d cloud icms [--json]` | the ICMs of the cloud, with the HTTPS remote of each one's git |
 | `w3d cloud fetch <icm> <folder> [--json]` | clones the ICM from its own git remote into an empty or new folder and makes it the current ICM |
+| `w3d mail folders\|list\|search\|read\|mark\|draft\|send` | the mailbox of the sandbox, through the Hub; `send` sends where the Hub allows it and leaves a draft otherwise |
+| `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
+| `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
+| `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which ICM |
 
-`--json` prints one line of JSON. Exit codes: `0` done, `1` failed (reason on stderr), `2` wrong call.
+`--json` prints one line of JSON. Exit codes: `0` done, `1` refused or failed (reason on stderr),
+`2` wrong call, `3` the Hub cannot be reached or the access of the sandbox is missing or broken.
 The settings lie in `<config dir>/w3d/config.json` (on a Mac `~/Library/Application Support/w3d/`);
 the token of the cloud only in the keychain, never in a file. The access token of the cloud lives only
 in memory.
+
+### Sandbox and device
+
+`w3d` knows where it runs by the place, not by a file: it is in a **sandbox** (a pod of the cloud)
+when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherwise.
+
+- In a sandbox `mail`, `contacts` and `message` call the tools of the Hub at
+  `POST {url}/pod/v1/tools/{name}` with the key from the access file of the pod (`$HUB_DIR/access.json`,
+  by default `/var/wb/hub/access.json`). The call follows no redirect and waits 120 s at most.
+  Content from outside (mails, messages, names) comes framed as untrusted. A missing or broken
+  access file is exit 3, never a fall-back to the sign-in of a device.
+- In a sandbox the local commands do not hold: `cloud …` as well as `install`, `update`, `login` and
+  `logout` answer with a sentence and exit 1, write nothing and never ask the keychain. `status`,
+  `icm use` and `whoami` hold everywhere.
+- On a device `mail`, `contacts` and `message` are refused for now.
+
+`whoami` has a local part that needs no network and a cloud part. In a sandbox the local part is
+the access file and the ICM whose folder holds the current folder (searched upward for `icm.toml`
+or `_system/icm.toml`); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
+agent account and the harness. On a device the local part is the name of the machine and the ICM
+chosen with `icm use`; the connection names the kind (`app` signed in in the browser, `runner`
+connected by code, `none` without sign-in) and the person. A cloud that cannot be reached is one
+line and exit 0; `--offline` asks nothing over the network. With `--json` one line:
+
+```json
+{"environment":"sandbox","kind":"run","cloud":{"origin":"https://hub.example.com","state":"connected"},"person":null,"agent":{"name":"Akten"},"sandbox":{"id":"sbx_1","name":"Akten"},"device":null,"icm":{"name":"muster","version":"1.2.0","path":"/var/wb/home/icm/muster"},"harness":"opencode"}
+```
+
+`cloud.state` is `connected`, `not_connected`, `unreachable`, `revoked`, `expired`, or `null` when
+`--offline` did not ask. Fields that do not apply are `null`.
 
 ## The manifest
 
@@ -123,7 +158,7 @@ values are tokens at the top of `app/src/app.css`; the components use only the r
 
 ## What the first slice does not do
 
-- No sync of an ICM with the cloud, no messages, no service in the background.
+- No sync of an ICM with the cloud, no messages from a device, no service in the background.
 - Fetching an ICM works against the ICM's own git remote with the system's `git` and the person's
   own sign-in there (credential helper, SSH agent, browser prompt of the git host); `w3d` never
   asks for, stores or passes on a git password or token, and proxies nothing. Only a remote from

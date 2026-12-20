@@ -494,3 +494,89 @@ fn the_session_goes_along_from_the_environment() {
     assert_eq!(call.session.as_deref(), Some("ses_run"));
     assert_eq!(call.run.as_deref(), Some("run_1"));
 }
+
+#[test]
+fn whoami_in_a_sandbox_asks_the_hub_and_prints_one_json_line() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    stub.answer(
+        200,
+        r#"{"data": {"environment": "sandbox", "kind": "run", "sandbox": {"id": "sbx_1", "name": "Akten"}, "person": null, "agent": {"name": "Akten"}, "harness": "opencode", "cloud": {"origin": "https://hub.example.com"}}}"#,
+    );
+    let out = pod.w3d(&["whoami"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "Umgebung: Sandbox «Akten» (sbx_1)\nArt: Lauf\nFür: Agentenkonto «Akten»\nCloud: https://hub.example.com\n"
+    );
+    let call = stub.last();
+    assert_eq!(call.path, "/pod/v1/tools/whoami");
+    assert_eq!(call.authorization, Some(format!("Bearer {KEY}")));
+    assert_eq!(call.body, json!({}));
+
+    let out = pod.w3d(&["whoami", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["environment"], json!("sandbox"));
+    assert_eq!(value["kind"], json!("run"));
+    assert_eq!(value["cloud"]["state"], json!("connected"));
+    assert_eq!(value["device"], Value::Null);
+}
+
+#[test]
+fn whoami_offline_calls_nothing() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    let out = pod.w3d(&["whoami", "--offline"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("Umgebung: Sandbox\n"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(stub.calls().is_empty());
+}
+
+#[test]
+fn without_network_to_the_hub_whoami_exits_0_and_message_list_exits_3() {
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let pod = Pod::new(&format!("http://127.0.0.1:{port}"));
+    let out = pod.w3d(&["whoami"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("Umgebung: Sandbox\n"), "{text}");
+    let cloud: Vec<&str> = text.lines().filter(|l| l.starts_with("Cloud:")).collect();
+    assert_eq!(cloud.len(), 1, "{text}");
+    assert!(cloud[0].contains("nicht erreichbar"), "{text}");
+
+    let out = pod.w3d(&["message", "list"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        stderr(&out).contains("nicht erreichbar"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stderr(&out).trim_end().ends_with('.'), "{}", stderr(&out));
+}
+
+#[test]
+fn whoami_says_when_the_hub_does_not_know_the_tool_yet() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    stub.answer(
+        404,
+        r#"{"error": {"code": "unknown_tool", "message": "Unbekanntes Werkzeug."}}"#,
+    );
+    let out = pod.w3d(&["whoami"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("Der Hub kennt `whoami` noch nicht.\n"),
+        "{}",
+        stdout(&out)
+    );
+}

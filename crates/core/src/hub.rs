@@ -23,7 +23,8 @@ pub const NO_SIGN_IN: &str =
 pub const FIXED_TOOLS: &str =
     "In einer Sandbox stehen die Werkzeuge fest. Sie kommen mit dem Image.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Environment {
     Sandbox,
     Device,
@@ -80,19 +81,25 @@ pub enum HubError {
     /// The access file is missing or broken (exit 3).
     #[error("{0}")]
     BadAccess(String),
+    /// The Hub does not know the tool (404 `unknown_tool`, exit 1).
+    #[error("{0}")]
+    UnknownTool(String),
 }
 
 impl HubError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            HubError::Refused(_) => 1,
+            HubError::Refused(_) | HubError::UnknownTool(_) => 1,
             HubError::Unreachable(_) | HubError::BadAccess(_) => 3,
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            HubError::Refused(m) | HubError::Unreachable(m) | HubError::BadAccess(m) => m,
+            HubError::Refused(m)
+            | HubError::Unreachable(m)
+            | HubError::BadAccess(m)
+            | HubError::UnknownTool(m) => m,
         }
     }
 }
@@ -214,17 +221,24 @@ fn pod_call(http: &dyn Http, access: &Access, name: &str, args: Value) -> Result
     if status == 401 {
         return Err(HubError::Refused(KEY_REFUSED.into()));
     }
-    let message = response
+    let error = response
         .read_all()
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|answer| {
-            answer
-                .get("error")
-                .and_then(|e| e.get("message"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
+        .and_then(|answer| answer.get("error").cloned());
+    let field = |name: &str| {
+        error
+            .as_ref()
+            .and_then(|e| e.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let message = field("message");
+    if status == 404 && field("code").as_deref() == Some("unknown_tool") {
+        return Err(HubError::UnknownTool(message.unwrap_or_else(|| {
+            format!("Der Hub kennt das Werkzeug {name} nicht.")
+        })));
+    }
     match message {
         Some(message) if matches!(status, 400 | 404 | 422) => Err(HubError::Refused(message)),
         _ => Err(HubError::Unreachable(format!(
