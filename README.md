@@ -27,7 +27,29 @@ app/           the window: src/ (Svelte), src-tauri/ (Tauri commands over the co
 schema/        icm.schema.json
 examples/      muster-icm (each kind of tool)
 docs/          manifest.md, screens/
+release/       build of the release archives (Containerfile for Linux, script, README)
 ```
+
+## Install
+
+No release is published yet. Until then, build `w3d` yourself (see Build below).
+
+Once there is one, the [releases](https://github.com/wir-drei-digital/w3d-companion/releases) hold
+one archive per system, `w3d_<version>_<os>_<arch>.tar.gz` with `<os>` `darwin` or `linux` and
+`<arch>` `arm64` or `amd64`, and a `checksums.txt`. Download the archive for your system and
+`checksums.txt` into one folder, check it and put `w3d` on your path:
+
+```sh
+shasum -a 256 -c --ignore-missing checksums.txt    # macOS
+sha256sum -c --ignore-missing checksums.txt        # Linux
+tar -xzf w3d_<version>_<os>_<arch>.tar.gz          # gives the single file w3d
+mkdir -p ~/.icm/bin && mv w3d ~/.icm/bin/          # or any folder on your path
+w3d version
+```
+
+The Linux programs are static and run on any distribution. The macOS programs are not signed: one
+downloaded in a browser is stopped on the first start until you allow it under System Settings,
+Privacy & Security. How the archives are made: [`release/README.md`](release/README.md).
 
 ## Build
 
@@ -63,6 +85,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
 | `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
 | `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which ICM |
+| `w3d version` | the version, the same line as `w3d --version`; touches nothing |
 
 `--json` prints one line of JSON. Exit codes: `0` done, `1` refused or failed (reason on stderr),
 `2` wrong call, `3` the Hub cannot be reached or the access of the sandbox is missing or broken.

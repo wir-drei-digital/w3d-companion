@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# Builds the release archives of `w3d` into dist/:
+#   w3d_<version>_<os>_<arch>.tar.gz (one entry: w3d, mode 0755) and checksums.txt.
+# Linux through a BuildKit the caller provides (BUILDCTL, BUILDKIT_HOST),
+# macOS natively with the toolchain already installed. See release/README.md.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+Usage: release/build [--only macos|linux] [--check]
+
+  (no flag)      build everything this machine can: macOS on a Mac, Linux when
+                 BuildKit is there (BUILDCTL, default `buildctl` on PATH)
+  --only macos   only the macOS archives (on a Mac)
+  --only linux   only the Linux archives (BuildKit required)
+  --check        build nothing; check the archive names and that Cargo.toml,
+                 app/package.json and app/src-tauri/tauri.conf.json name one version
+EOF
+}
+
+die() {
+	printf '%s\n' "$*" >&2
+	exit 1
+}
+
+# A wrong call: exit 2, like w3d itself.
+wrong_call() {
+	printf '%s\n' "$*" >&2
+	exit 2
+}
+
+say() {
+	printf '%s\n' "$*" >&2
+}
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+[ -n "$root" ] && [ "$root" != "/" ] || die "Den Ordner des Repos finde ich nicht."
+
+# The rule of docs/manifest.md: <project>_<version>_<os>_<arch>.tar.gz.
+name_rule='^w3d_[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?_(darwin|linux)_(amd64|arm64)\.tar\.gz$'
+platforms="darwin_amd64 darwin_arm64 linux_amd64 linux_arm64"
+
+archive_name() { # version os arch
+	printf 'w3d_%s_%s_%s.tar.gz' "$1" "$2" "$3"
+}
+
+# The version in [workspace.package] of Cargo.toml.
+cargo_version() {
+	awk '
+		/^[[:space:]]*\[/ { section = $0; gsub(/[[:space:]]/, "", section); next }
+		section == "[workspace.package]" && /^[[:space:]]*version[[:space:]]*=/ {
+			line = $0
+			sub(/^[^"]*"/, "", line)
+			sub(/".*$/, "", line)
+			print line
+			exit
+		}
+	' "$1"
+}
+
+# The value of "version" at the top level of a JSON file (depth 1), without jq.
+json_version() {
+	awk '
+		BEGIN { depth = 0; instr = 0; esc = 0; tok = ""; key = ""; want = 0 }
+		{
+			n = length($0)
+			for (i = 1; i <= n; i++) {
+				c = substr($0, i, 1)
+				if (instr) {
+					if (esc) { esc = 0; tok = tok c; continue }
+					if (c == "\\") { esc = 1; tok = tok c; continue }
+					if (c == "\"") {
+						instr = 0
+						if (want) { print tok; exit }
+						key = tok
+						continue
+					}
+					tok = tok c
+					continue
+				}
+				if (c == "\"") { instr = 1; tok = ""; continue }
+				if (c == "{" || c == "[") { depth++; key = ""; want = 0; continue }
+				if (c == "}" || c == "]") { depth--; key = ""; continue }
+				if (c == ":") { if (depth == 1 && key == "version") want = 1; continue }
+				if (c == ",") { key = ""; want = 0; continue }
+			}
+		}
+	' "$1"
+}
+
+version_of_workspace() {
+	local file="$root/Cargo.toml"
+	[ -f "$file" ] || die "Cargo.toml fehlt in $root."
+	local v
+	v="$(cargo_version "$file")"
+	[ -n "$v" ] || die "In Cargo.toml steht unter [workspace.package] keine Version."
+	printf '%s' "$v"
+}
+
+check() {
+	local version pkg conf name platform
+	version="$(version_of_workspace)"
+	[ -f "$root/app/package.json" ] || die "app/package.json fehlt."
+	[ -f "$root/app/src-tauri/tauri.conf.json" ] || die "app/src-tauri/tauri.conf.json fehlt."
+	pkg="$(json_version "$root/app/package.json")"
+	conf="$(json_version "$root/app/src-tauri/tauri.conf.json")"
+	[ "$pkg" = "$version" ] ||
+		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/package.json sagt «$pkg»."
+	[ "$conf" = "$version" ] ||
+		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/src-tauri/tauri.conf.json sagt «$conf»."
+	for platform in $platforms; do
+		name="$(archive_name "$version" "${platform%_*}" "${platform#*_}")"
+		[[ "$name" =~ $name_rule ]] ||
+			die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
+	done
+	printf 'OK: Version %s, Archive w3d_%s_<os>_<arch>.tar.gz passen zur Regel.\n' "$version" "$version"
+}
+
+# --- building -------------------------------------------------------------
+
+work=""
+cleanup() {
+	if [ -n "$work" ] && [ "$work" != "/" ] && [ -d "$work" ]; then
+		rm -rf -- "$work"
+	fi
+}
+trap cleanup EXIT
+
+# The time stamp of the archive entry: SOURCE_DATE_EPOCH, else the last commit.
+stamp_epoch() {
+	if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+		printf '%s' "$SOURCE_DATE_EPOCH"
+	elif command -v git >/dev/null 2>&1 && git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+		git -C "$root" log -1 --format=%ct
+	else
+		printf '0'
+	fi
+}
+
+touch_stamp() { # epoch file
+	local stamp
+	if stamp="$(TZ=UTC date -u -r "$1" +%Y%m%d%H%M.%S 2>/dev/null)"; then
+		:
+	else
+		stamp="$(TZ=UTC date -u -d "@$1" +%Y%m%d%H%M.%S)"
+	fi
+	TZ=UTC touch -t "$stamp" "$2"
+}
+
+# One archive with exactly one entry `w3d`: mode 0755, owner 0/0 without names,
+# fixed time, gzip without name and time. Works with bsdtar and GNU tar.
+pack() { # binary os arch version
+	local binary="$1" os="$2" arch="$3" version="$4"
+	local name stage
+	name="$(archive_name "$version" "$os" "$arch")"
+	[[ "$name" =~ $name_rule ]] || die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
+	[ -s "$binary" ] || die "Das Programm für $os/$arch fehlt: $binary."
+	stage="$work/stage_${os}_${arch}"
+	mkdir -p "$stage"
+	cp "$binary" "$stage/w3d"
+	chmod 0755 "$stage/w3d"
+	touch_stamp "$(stamp_epoch)" "$stage/w3d"
+	mkdir -p "$root/dist"
+	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+		tar -C "$stage" --format=ustar --owner=0 --group=0 --numeric-owner \
+			-cf - w3d | gzip -n -9 >"$root/dist/$name.part"
+	else
+		COPYFILE_DISABLE=1 tar -C "$stage" --format ustar --uid 0 --gid 0 \
+			--uname '' --gname '' --numeric-owner --no-mac-metadata --no-xattrs --no-acls \
+			-cf - w3d | gzip -n -9 >"$root/dist/$name.part"
+	fi
+	mv -f "$root/dist/$name.part" "$root/dist/$name"
+	say "Geschrieben: dist/$name"
+}
+
+sha256_lines() { # files... (in the current directory)
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum -- "$@"
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 -- "$@"
+	else
+		die "Weder sha256sum noch shasum ist da, ich kann keine Prüfsummen schreiben."
+	fi
+}
+
+write_checksums() { # version
+	local version="$1" file found=0
+	cd "$root/dist"
+	set --
+	for file in w3d_"$version"_*.tar.gz; do
+		[ -f "$file" ] || continue
+		[[ "$file" =~ $name_rule ]] || continue
+		set -- "$@" "$file"
+		found=1
+	done
+	[ "$found" = 1 ] || die "In dist/ liegt kein Archiv für Version $version."
+	sha256_lines "$@" | LC_ALL=C sort -k2 >checksums.txt.part
+	mv -f checksums.txt.part checksums.txt
+	cd "$root"
+	say "Geschrieben: dist/checksums.txt"
+}
+
+build_macos() { # version
+	local version="$1" sysroot triple arch built=0
+	[ "$(uname -s)" = "Darwin" ] || die "macOS baue ich nur auf einem Mac."
+	command -v cargo >/dev/null 2>&1 || die "cargo fehlt, ohne Rust kann ich macOS nicht bauen."
+	sysroot="$(rustc --print sysroot)"
+	for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+		case "$triple" in
+		aarch64-*) arch=arm64 ;;
+		*) arch=amd64 ;;
+		esac
+		if [ ! -d "$sysroot/lib/rustlib/$triple" ]; then
+			say "Übersprungen: darwin/$arch, das Rust-Ziel $triple ist nicht installiert (rustup target add $triple)."
+			continue
+		fi
+		(cd "$root" && CARGO_PROFILE_RELEASE_STRIP=true \
+			cargo build -p w3d-cli --release --locked --target "$triple") ||
+			die "Der Bau für $triple ist gescheitert."
+		pack "$root/target/$triple/release/w3d" darwin "$arch" "$version"
+		built=1
+	done
+	[ "$built" = 1 ] || die "Für macOS ist kein Rust-Ziel installiert."
+}
+
+buildctl_cmd="${BUILDCTL:-buildctl}"
+
+have_buildkit() {
+	command -v "$buildctl_cmd" >/dev/null 2>&1
+}
+
+build_linux() { # version
+	local version="$1" out
+	have_buildkit ||
+		die "BuildKit fehlt: «$buildctl_cmd» ist nicht zu finden. Setz BUILDCTL auf dein buildctl oder einen Wrapper."
+	out="$work/linux"
+	mkdir -p "$out"
+	"$buildctl_cmd" build \
+		--frontend dockerfile.v0 \
+		--local "context=$root" \
+		--local "dockerfile=$root/release" \
+		--opt filename=Containerfile \
+		--opt platform=linux/arm64 \
+		--output "type=local,dest=$out" ||
+		die "Der Linux-Bau über BuildKit ist gescheitert."
+	pack "$out/linux_arm64/w3d" linux arm64 "$version"
+	pack "$out/linux_amd64/w3d" linux amd64 "$version"
+}
+
+# --- arguments --------------------------------------------------------------
+
+only=""
+do_check=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--check) do_check=1 ;;
+	--only)
+		[ $# -ge 2 ] || wrong_call "Nach --only fehlt macos oder linux."
+		only="$2"
+		shift
+		;;
+	--only=*) only="${1#--only=}" ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*)
+		usage >&2
+		wrong_call "Das kenne ich nicht: «$1»."
+		;;
+	esac
+	shift
+done
+case "$only" in
+"" | macos | linux) ;;
+*) wrong_call "--only kennt nur macos oder linux, nicht «$only»." ;;
+esac
+
+if [ "$do_check" = 1 ]; then
+	check
+	exit 0
+fi
+
+check >/dev/null
+version="$(version_of_workspace)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/w3d-release.XXXXXX")"
+[ -n "$work" ] && [ -d "$work" ] || die "Einen temporären Ordner kann ich nicht anlegen."
+
+built_any=0
+if [ "$only" = "" ] || [ "$only" = "macos" ]; then
+	if [ "$(uname -s)" = "Darwin" ]; then
+		build_macos "$version"
+		built_any=1
+	elif [ "$only" = "macos" ]; then
+		die "macOS baue ich nur auf einem Mac."
+	else
+		say "Übersprungen: macOS, das baue ich nur auf einem Mac."
+	fi
+fi
+if [ "$only" = "" ] || [ "$only" = "linux" ]; then
+	if [ "$only" = "linux" ] || have_buildkit; then
+		build_linux "$version"
+		built_any=1
+	else
+		say "Übersprungen: Linux, kein BuildKit gefunden («$buildctl_cmd»). Setz BUILDCTL oder ruf --only linux, sobald BuildKit da ist."
+	fi
+fi
+[ "$built_any" = 1 ] || die "Nichts gebaut: Auf diesem Rechner geht weder macOS noch Linux."
+write_checksums "$version"

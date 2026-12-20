@@ -1,0 +1,12 @@
+# Read by BuildKit's dockerfile frontend for release/Containerfile.
+.git
+target
+dist
+app/node_modules
+app/dist
+app/dist-screens
+app/.playwright
+app/src-tauri/target
+app/src-tauri/gen
+app/src-tauri/binaries
+docs/screens

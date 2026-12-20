@@ -2,7 +2,7 @@
 //! command line. All rules live in `w3d_core`; this file only parses and prints.
 mod tools;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -93,6 +93,8 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// Die Version von w3d, wie `w3d --version`.
+    Version,
 }
 
 #[derive(Subcommand)]
@@ -137,6 +139,11 @@ enum IcmCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // The same line as `--version`: no file, no network, no keychain.
+    if let Cmd::Version = cli.command {
+        print!("{}", Cli::command().render_version());
+        return ExitCode::SUCCESS;
+    }
     // In a sandbox the pod names itself and the tools come with the image:
     // nothing is written and the keychain is never asked.
     let local = match &cli.command {
@@ -168,6 +175,8 @@ fn main() -> ExitCode {
 
 fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
     match command {
+        // Answered in `main` before anything is built; kept here for the match.
+        Cmd::Version => print!("{}", Cli::command().render_version()),
         Cmd::Mail { command } => return Ok(hub_command(app, tools::mail(command))),
         Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
         Cmd::Contacts { json } => {

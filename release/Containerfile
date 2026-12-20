@@ -1,0 +1,25 @@
+# Static Linux builds of `w3d` for arm64 and amd64, on an arm64 builder.
+# aarch64 links with musl-gcc, x86_64 with Debian's cross gcc. The base is
+# pinned by digest (rustc 1.92.0); the Rust targets come from its own rustup,
+# the crates from Cargo.lock.
+FROM docker.io/library/rust:1.92.0-slim-bookworm@sha256:f1f73538ebe623fd3673a35aff3df358ae1084c64c55646516e5b17b321b6c9b AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends musl-tools gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
+ && rm -rf /var/lib/apt/lists/*
+RUN rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+ENV CC_aarch64_unknown_linux_musl=musl-gcc \
+    CC_x86_64_unknown_linux_musl=x86_64-linux-gnu-gcc \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=x86_64-linux-gnu-gcc \
+    CARGO_PROFILE_RELEASE_STRIP=true \
+    CARGO_TERM_COLOR=never
+WORKDIR /src
+COPY . .
+RUN cargo build -p w3d-cli --release --locked --target aarch64-unknown-linux-musl \
+ && cargo build -p w3d-cli --release --locked --target x86_64-unknown-linux-musl
+RUN mkdir -p /out/linux_arm64 /out/linux_amd64 \
+ && cp target/aarch64-unknown-linux-musl/release/w3d /out/linux_arm64/w3d \
+ && cp target/x86_64-unknown-linux-musl/release/w3d /out/linux_amd64/w3d \
+ && ./target/aarch64-unknown-linux-musl/release/w3d version
+
+FROM scratch
+COPY --from=build /out/ /
