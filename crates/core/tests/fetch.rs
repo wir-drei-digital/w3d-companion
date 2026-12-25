@@ -76,7 +76,25 @@ fn target_of(command: &Command) -> PathBuf {
 
 /// A git that clones an ICM: the folder with an `icm.toml`.
 fn cloning_git() -> FnRunner {
-    FnRunner::new(|command| {
+    cloning_git_with(&[])
+}
+
+/// The same, where these settings stand in the config of the clone already.
+fn cloning_git_with(settings: &'static [(&str, &str)]) -> FnRunner {
+    FnRunner::new(move |command| {
+        if command.args[0] == "config" {
+            let key = command.args.last().unwrap();
+            let get = command.args.iter().any(|a| a == "--get");
+            let there = settings.iter().find(|(k, _)| k == key);
+            return Ok(Output {
+                code: Some(if get && there.is_none() { 1 } else { 0 }),
+                stdout: match there {
+                    Some((_, value)) if get => format!("{value}\n"),
+                    _ => String::new(),
+                },
+                stderr: String::new(),
+            });
+        }
         let folder = target_of(command);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(
@@ -687,21 +705,31 @@ fn what_the_helper_says_is_the_sentence_of_the_failed_clone() {
 /// Fetches from the own cloud where `/api/me` answers `me`: the settings
 /// `user.…` of the clone, and the notes for the person.
 fn identity_from(me: Reply) -> (Vec<String>, Vec<String>) {
+    identity_beside(me, &[])
+}
+
+/// The same, where these settings stand in the config of the clone already.
+fn identity_beside(me: Reply, settings: &'static [(&str, &str)]) -> (Vec<String>, Vec<String>) {
     let world = World::new();
     connected_with(&world, &list_with(OWN));
     world.http.get(&format!("{HUB}/api/me"), me);
     put_git(&world);
-    let runner = cloning_git();
+    let runner = cloning_git_with(settings);
     let app = app_with_helper(&world, runner.clone());
     app.cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
         .unwrap();
-    let args = runner.commands.lock().unwrap()[0].args.clone();
-    let end = args.iter().position(|a| a == "--").unwrap();
-    let user = args[..end]
-        .iter()
-        .filter(|a| a.starts_with("user."))
-        .cloned()
-        .collect();
+    let file = target(&world).join(".git").join("config");
+    let mut user = Vec::new();
+    for command in runner.commands.lock().unwrap().iter().skip(1) {
+        // Always this one file, whatever GIT_DIR says; the value after `--`.
+        assert_eq!(command.args[..2], ["config", "--file"]);
+        assert_eq!(command.args[2], file.display().to_string());
+        match &command.args[3..] {
+            [dashes, key, value] if dashes == "--" => user.push(format!("{key}={value}")),
+            [includes, get, _] => assert_eq!([includes, get], ["--includes", "--get"]),
+            other => panic!("{other:?}"),
+        }
+    }
     let notes = app.take_notes().into_iter().map(|h| h.message).collect();
     assert!(app.take_notes().is_empty(), "each note is said once");
     (user, notes)
@@ -723,18 +751,45 @@ fn a_clone_from_the_cloud_commits_with_the_address_the_cloud_names() {
     assert_eq!(
         user,
         [
-            "user.email=prs_01.a-b@git.muster.wirdrei.cloud",
-            "user.name=Anna Müller = Chefin"
+            "user.name=Anna Müller = Chefin",
+            "user.email=prs_01.a-b@git.muster.wirdrei.cloud"
         ]
     );
     assert_eq!(notes, Vec::<String>::new());
 }
 
 #[test]
+fn what_the_config_of_the_clone_says_already_stays() {
+    let address = "anna@git.muster.wirdrei.cloud";
+    let beside = |settings| identity_beside(me_with(address, "Anna"), settings);
+
+    let (user, notes) = beside(&[("user.name", "Eigene Anna")]);
+    assert_eq!(user, [format!("user.email={address}")]);
+    assert!(notes.is_empty(), "{notes:?}");
+
+    // The address of the cloud in capitals is the same one to the cloud.
+    let (user, notes) = beside(&[
+        ("user.name", "Eigene Anna"),
+        ("user.email", "ANNA@git.muster.wirdrei.cloud"),
+    ]);
+    assert_eq!(user, Vec::<String>::new());
+    assert!(notes.is_empty(), "{notes:?}");
+
+    // Another address stays too, and the person learns what that means.
+    let (user, notes) = beside(&[("user.email", "anna@example.com")]);
+    assert_eq!(user, ["user.name=Anna"]);
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("anna@example.com") && notes[0].contains(address),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn a_name_becomes_one_plain_line_or_the_name_of_the_account() {
     let name = |raw: &str| {
         let (user, _) = identity_from(me_with("anna@git.muster.wirdrei.cloud", raw));
-        user[1].clone()
+        user[0].clone()
     };
     assert_eq!(
         name(" Anna\n[core]\u{1b}\u{202e} Muster "),
@@ -742,7 +797,7 @@ fn a_name_becomes_one_plain_line_or_the_name_of_the_account() {
     );
     assert_eq!(name("\n \t"), "user.name=anna");
     let without = reply(200, r#"{"commit_address":"anna@git.muster.wirdrei.cloud"}"#);
-    assert_eq!(identity_from(without).0[1], "user.name=anna");
+    assert_eq!(identity_from(without).0[0], "user.name=anna");
 }
 
 #[test]
@@ -794,6 +849,8 @@ fn for_an_icm_elsewhere_the_cloud_is_not_asked_for_an_address() {
     app.cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
         .unwrap();
     assert_eq!(world.http.count(&format!("{HUB}/api/me")), 0);
-    assert_eq!(runner.commands.lock().unwrap()[0].args.len(), 4);
+    let commands = runner.commands.lock().unwrap().clone();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].args.len(), 4);
     assert!(app.take_notes().is_empty());
 }

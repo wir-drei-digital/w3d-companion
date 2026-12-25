@@ -260,10 +260,9 @@ impl App {
         }
     }
 
-    /// The two settings that make a commit in the clone one the cloud takes.
-    pub(crate) fn committer_settings(&self, origin: &str) -> Option<[String; 2]> {
-        let (name, address) = committer(&self.me(origin)?, origin)?;
-        Some([format!("user.email={address}"), format!("user.name={name}")])
+    /// Name and address for commits in a clone from the cloud at `origin`.
+    pub(crate) fn committer(&self, origin: &str) -> Option<(String, String)> {
+        committer(&self.me(origin)?, origin)
     }
 
     /// A fresh access token for the git of the cloud at `origin`.

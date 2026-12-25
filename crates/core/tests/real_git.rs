@@ -188,6 +188,74 @@ fn a_commit_in_the_clone_carries_the_address_of_the_cloud() {
     assert_eq!(std::fs::read(setup.git.global_config()).unwrap(), global);
 }
 
+/// A template of the person puts a config into every new clone.
+#[test]
+fn a_name_and_an_address_from_a_git_template_stay() {
+    let setup = setup("");
+    let template = setup.world.dir.path().join("template");
+    std::fs::create_dir_all(&template).unwrap();
+    // One stands in the file itself, one in a file it includes.
+    std::fs::write(
+        template.join("config"),
+        format!(
+            "[user]\n\tname = Eigene Anna\n[include]\n\tpath = {}\n",
+            template.join("more").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        template.join("more"),
+        "[user]\n\temail = anna@example.com\n",
+    )
+    .unwrap();
+    let mut global = std::fs::read_to_string(setup.git.global_config()).unwrap();
+    global.push_str(&format!(
+        "[init]\n\ttemplateDir = {}\n[user]\n\tname = Global\n\temail = global@example.com\n",
+        template.display()
+    ));
+    std::fs::write(setup.git.global_config(), global).unwrap();
+    setup.fetch();
+    let all = |key: &str| {
+        setup.git.ok(
+            &setup.clone,
+            &[
+                "config",
+                "--file",
+                ".git/config",
+                "--includes",
+                "--get-all",
+                key,
+            ],
+        )
+    };
+    assert_eq!(all("user.name"), "Eigene Anna\n");
+    assert_eq!(all("user.email"), "anna@example.com\n");
+    // The helper is there all the same.
+    assert_eq!(all(KEY).lines().count(), 2);
+}
+
+/// A name that looks like an option of git is still only a name.
+#[test]
+fn a_name_is_never_read_as_an_option() {
+    let setup = setup("");
+    let app = setup.app();
+    let me = r#"{"name":"--unset-all","commit_address":"prs_1@git.cloud.example.com"}"#;
+    setup
+        .world
+        .http
+        .get(&format!("{HUB}/api/me"), reply(200, me));
+    app.cloud_fetch(
+        "icm_1",
+        Target::Folder(setup.clone.clone()),
+        FetchOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        setup.git.ok(&setup.clone, &["config", "user.name"]),
+        "--unset-all\n"
+    );
+}
+
 #[test]
 fn told_to_quit_git_asks_nobody_else() {
     let setup = setup("quit=1\\n");

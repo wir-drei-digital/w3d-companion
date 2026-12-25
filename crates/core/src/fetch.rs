@@ -365,14 +365,8 @@ impl App {
         if own.is_some() || !options.interactive {
             env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
         }
-        let mut nameless = false;
         if let Some(origin) = &own {
-            let mut settings = self.helper_settings(origin, &name)?.to_vec();
-            match self.committer_settings(origin) {
-                Some(committer) => settings.extend(committer),
-                None => nameless = true,
-            }
-            for setting in settings {
+            for setting in self.helper_settings(origin, &name)? {
                 args.extend(["-c".into(), setting]);
             }
             // No window that asks for a password either, and messages in
@@ -385,7 +379,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         *self.fetch_cancel.lock().expect("fetch lock") = Some(cancel.clone());
         let result = self.runner.run(&Command {
-            program: git,
+            program: git.clone(),
             args,
             stdin: None,
             stream: true,
@@ -415,11 +409,10 @@ impl App {
             clean_up(&folder, &before);
             return Err(Error::failed(message));
         }
-        if nameless {
-            self.note(Hint::new(
-                "commit_address",
-                format!("Die Cloud hat nicht genannt, mit welcher Adresse du Änderungen an «{name}» machst, darum lehnt sie eigene Änderungen (git push) vorerst ab."),
-            ));
+        if let Some(origin) = &own {
+            if let Err(why) = self.set_committer(&git, &folder, origin, &name) {
+                self.note(Hint::new("commit_address", why));
+            }
         }
         self.use_icm(&folder).map_err(|e| match e {
             Error::NoManifest(_) => Error::failed(format!(
@@ -428,6 +421,63 @@ impl App {
             )),
             other => other,
         })
+    }
+
+    /// Writes name and address for commits into the config of the clone, each
+    /// only where none stands there (a git template may have put one). `Err` is
+    /// the sentence why the cloud will refuse own changes for now.
+    fn set_committer(
+        &self,
+        git: &Path,
+        folder: &Path,
+        origin: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        let (person, address) = self.committer(origin).ok_or_else(|| {
+            format!("Die Cloud hat nicht genannt, mit welcher Adresse du Änderungen an «{name}» machst, darum lehnt sie eigene Änderungen (git push) vorerst ab.")
+        })?;
+        let unwritten = || {
+            format!("git konnte in «{name}» die Adresse {address} für deine Änderungen nicht eintragen, darum lehnt die Cloud eigene Änderungen (git push) vorerst ab.")
+        };
+        // The file by its name, so no GIT_DIR of a caller leads elsewhere.
+        let file = folder.join(".git").join("config");
+        let config = |args: &[&str]| {
+            let mut all = vec!["config".to_string(), "--file".into()];
+            all.push(file.to_str()?.to_string());
+            all.extend(args.iter().map(|a| a.to_string()));
+            let output = self.runner.run(&Command {
+                program: git.to_path_buf(),
+                args: all,
+                stdin: None,
+                stream: false,
+                on_line: None,
+                timeout: self.command_timeout,
+                cancel: None,
+                env: Vec::new(),
+            });
+            output.ok()
+        };
+        // `Ok(None)`: not set. Anything but «set» and «not set» stops.
+        let standing = |key: &str| match config(&["--includes", "--get", key]) {
+            Some(output) if output.success() => Ok(Some(output.stdout.trim_end().to_string())),
+            Some(output) if output.code == Some(1) => Ok(None),
+            _ => Err(unwritten()),
+        };
+        let write = |key: &str, value: &str| match config(&["--", key, value]) {
+            Some(output) if output.success() => Ok(()),
+            _ => Err(unwritten()),
+        };
+        if standing("user.name")?.is_none() {
+            write("user.name", &person)?;
+        }
+        match standing("user.email")? {
+            None => write("user.email", &address),
+            Some(there) if there.eq_ignore_ascii_case(&address) => Ok(()),
+            Some(there) => Err(format!(
+                "In «{name}» steht schon die Adresse {}, vermutlich aus deiner Vorlage für git, darum lehnt die Cloud eigene Änderungen (git push) ab, bis dort {address} steht.",
+                printable(&there)
+            )),
+        }
     }
 
     /// The settings of a clone from the cloud at `origin`, or the sentence that
