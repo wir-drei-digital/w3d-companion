@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -73,7 +73,7 @@ fn answer(stream: TcpStream, asked: &Asked, kind: &str) -> std::io::Result<()> {
             r#"{"user_code":"ABCD-EFGH","device_code":"dev-1","expires_in":20,"interval":1}"#
                 .to_string(),
         ),
-        "/api/auth/device/poll" => (200, tokens(0)),
+        "/api/auth/device/poll" | "/api/auth/device/redeem" => (200, tokens(0)),
         "/api/auth/refresh" => (200, tokens(1)),
         "/api/auth/sign_out" => (204, String::new()),
         "/api/icms" => (
@@ -91,15 +91,27 @@ fn answer(stream: TcpStream, asked: &Asked, kind: &str) -> std::io::Result<()> {
     )
 }
 
-fn w3d(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_w3d"))
+fn command(home: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_w3d"));
+    command
         .args(args)
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("PATH", home.join("programs"))
-        .output()
-        .unwrap()
+        .env("PATH", home.join("programs"));
+    command
+}
+
+fn w3d(home: &Path, args: &[&str]) -> Output {
+    command(home, args).output().unwrap()
+}
+
+/// A script on the path of `w3d`.
+fn program(home: &Path, name: &str, script: &str) {
+    let path = home.join("programs").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// The standard output of a call that has to end well.
@@ -173,11 +185,11 @@ fn an_icm_without_a_manifest_is_fetched_with_exit_0() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     // `git clone … -- <remote> <folder>`: only the folder, nothing in it.
-    let git = home.join("programs").join("git");
-    std::fs::create_dir_all(git.parent().unwrap()).unwrap();
-    let script = "#!/bin/sh\nfor last; do :; done\nexec /bin/mkdir -p \"$last\"\n";
-    std::fs::write(&git, script).unwrap();
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program(
+        home,
+        "git",
+        "for last; do :; done\nexec /bin/mkdir -p \"$last\"",
+    );
     let (origin, _) = cloud("access_token");
     done(home, &["cloud", "connect", "--code", &origin]);
 
@@ -205,4 +217,75 @@ fn an_icm_without_a_manifest_is_fetched_with_exit_0() {
     assert_eq!(json.get("manifest"), Some(&serde_json::Value::Null));
     assert_eq!(stderr, format!("{sentence}\n"));
     assert!(done(home, &["status"]).starts_with("zwei  "));
+}
+
+/// The browser is a script that writes the address down; the test then calls
+/// back as the browser would. Without an answer `w3d` would wait ten minutes, so
+/// the test ends it after a while.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux keeps the sign-in in a file"
+)]
+fn after_connecting_in_the_browser_it_says_where_the_sign_in_lies() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    program(
+        home,
+        "xdg-open",
+        "printf '%s\\n' \"$1\" > \"$HOME/address\"",
+    );
+    let (origin, _) = cloud("access_token");
+    let mut child = command(home, &["cloud", "connect", &origin])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut called = false;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > end {
+            child.kill().unwrap();
+        }
+        let address = std::fs::read_to_string(home.join("address")).unwrap_or_default();
+        if !called && address.ends_with('\n') {
+            called = true;
+            // If this fails, the end above comes and the output says why.
+            let _ = call_back(address.trim_end());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{error}");
+    let said = String::from_utf8(out.stdout).unwrap();
+    let file = home.join(".config/w3d/sign-in.json");
+    let place = file.display().to_string();
+    assert_eq!(said.matches(&place).count(), 1, "{said}");
+    assert!(said.contains("Verbunden im Browser"), "{said}");
+    assert!(said.contains("nur dein Benutzer"), "{said}");
+    assert!(!said.contains("refresh-0"), "{said}");
+    assert_eq!(mode(&file), 0o600);
+}
+
+/// What the cloud lets the browser do after the confirmation: the callback with
+/// the port and the `state` of `address`.
+fn call_back(address: &str) -> std::io::Result<()> {
+    let value = |name: &str| {
+        let query = address.split_once('?').map_or("", |(_, query)| query);
+        let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+        let found = pairs.find(|(key, _)| *key == name);
+        found.map_or("", |(_, value)| value)
+    };
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", value("port")))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    write!(
+        stream,
+        "GET /callback?code=code-1&state={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        value("state")
+    )?;
+    stream.read_to_end(&mut Vec::new()).map(|_| ())
 }
