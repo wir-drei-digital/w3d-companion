@@ -379,7 +379,12 @@ type Store = HashMap<(String, String), String>;
 #[derive(Clone, Default)]
 pub struct FakeSecrets {
     pub store: Arc<Mutex<Store>>,
+    /// Whether a write fails.
     pub broken: Arc<Mutex<bool>>,
+    /// The sentence a read fails with.
+    pub unreadable: Arc<Mutex<Option<String>>>,
+    /// The sentence a delete fails with.
+    pub undeletable: Arc<Mutex<Option<String>>>,
     /// How often the keychain was asked at all (get, set, delete).
     pub asked: Arc<AtomicU64>,
 }
@@ -397,6 +402,9 @@ impl FakeSecrets {
 impl Secrets for FakeSecrets {
     fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if let Some(sentence) = self.unreadable.lock().unwrap().clone() {
+            return Err(sentence);
+        }
         Ok(self.value(service, account).map(Secret::new))
     }
     fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
@@ -412,6 +420,9 @@ impl Secrets for FakeSecrets {
     }
     fn delete(&self, service: &str, account: &str) -> Result<(), String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if let Some(sentence) = self.undeletable.lock().unwrap().clone() {
+            return Err(sentence);
+        }
         self.store
             .lock()
             .unwrap()

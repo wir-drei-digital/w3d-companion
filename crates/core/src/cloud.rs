@@ -706,7 +706,8 @@ impl App {
 
     /// Forgets the connection: the token leaves the store, the address the
     /// config. The cloud is asked to end the device first; when it cannot be
-    /// reached, this machine forgets it anyway and `note` says so.
+    /// reached, or the stored token cannot be read, this machine forgets it
+    /// anyway and `note` says so.
     pub fn cloud_disconnect(&self) -> Result<Disconnected, Error> {
         let held = self.token_lock()?;
         let config_origin = self.config().cloud.map(|c| c.origin);
@@ -714,7 +715,16 @@ impl App {
             signed_out: false,
             note: None,
         };
-        if let Some(stored) = self.stored(&held)? {
+        let (stored, unread) = match self.stored(&held) {
+            Ok(stored) => (stored, None),
+            Err(e) => (None, Some(e)),
+        };
+        if unread.is_some() {
+            done.note = Some(
+                "Die gespeicherte Anmeldung liess sich nicht lesen, darum weiss die Cloud nichts vom Trennen. Auf diesem Rechner ist die Verbindung vergessen. In deiner Cloud steht der Laptop noch unter «Mein Konto», trenn ihn dort.".into(),
+            );
+        }
+        if let Some(stored) = stored {
             if Some(&stored.origin) == config_origin.as_ref() {
                 let answer = self.http.send(
                     &HttpRequest::post_json(
@@ -739,16 +749,24 @@ impl App {
                 }
             }
         }
-        self.forget(&held)?;
+        // A token neither read nor deleted: why it could not be read says more.
+        self.delete_token(&held).map_err(|e| unread.unwrap_or(e))?;
+        self.forget_address(&held)?;
         Ok(done)
     }
 
     /// Token, address and access token gone.
-    fn forget(&self, _held: &Held) -> Result<(), Error> {
+    fn forget(&self, held: &Held) -> Result<(), Error> {
+        self.delete_token(held)?;
+        self.forget_address(held)
+    }
+
+    fn delete_token(&self, _held: &Held) -> Result<(), Error> {
         *self.access.lock().expect("access lock") = None;
-        self.secrets
-            .delete(SERVICE, ACCOUNT)
-            .map_err(Error::failed)?;
+        self.secrets.delete(SERVICE, ACCOUNT).map_err(Error::failed)
+    }
+
+    fn forget_address(&self, _held: &Held) -> Result<(), Error> {
         let mut config = self.config();
         config.cloud = None;
         config.save(self.env.as_ref()).map_err(|e| {

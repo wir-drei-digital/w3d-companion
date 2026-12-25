@@ -388,3 +388,37 @@ fn a_store_out_of_reach_speaks_for_itself() {
     assert_eq!(app.cloud_poll().unwrap_err().to_string(), STORE_LOCKED);
     assert_eq!(app.cloud_status().unwrap(), CloudStatus::NotConnected);
 }
+
+#[test]
+fn disconnect_deletes_a_sign_in_it_cannot_read_and_says_the_cloud_was_not_told() {
+    let world = World::new();
+    let app = connected(&world);
+    let refused = "Diese Datei liest w3d nicht.";
+    *world.secrets.unreadable.lock().unwrap() = Some(refused.into());
+    // Everything else ends with the sentence of the store.
+    assert_eq!(app.cloud_status().unwrap_err().to_string(), refused);
+
+    let done = app.cloud_disconnect().unwrap();
+    assert!(!done.signed_out);
+    let note = done.note.unwrap();
+    assert!(note.contains("weiss die Cloud nichts"), "{note}");
+    assert!(note.contains("Mein Konto"), "{note}");
+    assert!(world.secrets.value(SERVICE, ACCOUNT).is_none(), "deleted");
+    assert_eq!(app.cloud_status().unwrap(), CloudStatus::NotConnected);
+    assert_eq!(world.http.count(&format!("{HUB}/api/auth/sign_out")), 0);
+}
+
+#[test]
+fn a_store_that_neither_reads_nor_deletes_keeps_the_connection() {
+    let world = World::new();
+    let app = connected(&world);
+    let refused = "Diese Datei liest w3d nicht.";
+    *world.secrets.unreadable.lock().unwrap() = Some(refused.into());
+    *world.secrets.undeletable.lock().unwrap() = Some("Sie geht nicht weg.".into());
+    let error = app.cloud_disconnect().unwrap_err();
+    assert_eq!(error.to_string(), refused, "the reason of the read");
+    // Nothing claims to be disconnected while the token is still there.
+    assert!(world.secrets.value(SERVICE, ACCOUNT).is_some());
+    let config = std::fs::read_to_string(world.env.home.join("config/w3d/config.json")).unwrap();
+    assert!(config.contains(HUB), "{config}");
+}
