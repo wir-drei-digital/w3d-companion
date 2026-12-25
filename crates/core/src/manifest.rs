@@ -26,7 +26,8 @@ const VERSION_PIECE: u64 = 1024;
 
 /// The one sentence for an ICM without a manifest: no error, also for the
 /// person who picked another folder than they meant.
-pub const NO_MANIFEST: &str = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
+pub const NO_MANIFEST: &str =
+    "Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
 
 /// The only GitHub owner a `github-release` may come from. A manifest is
 /// untrusted input, so w3d fetches and starts only programs of this owner.
@@ -225,7 +226,11 @@ impl Manifest {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         let name = one_line(&printable(&name)).trim().to_string();
         Manifest {
-            name: if name.is_empty() { "ICM".into() } else { name },
+            name: if name.is_empty() {
+                "Workspace".into()
+            } else {
+                name
+            },
             version: None,
             tools: Vec::new(),
             hints: vec![Hint::new("no_manifest", NO_MANIFEST)],
@@ -388,7 +393,7 @@ pub fn parse(text: &str) -> Result<Manifest, Error> {
             "no_name",
             "Das Manifest nennt keinen Namen unter [icm].",
         ));
-        "ICM".to_string()
+        "Workspace".to_string()
     });
 
     let mut tools = Vec::new();
@@ -466,7 +471,7 @@ fn tool(id: &str, value: &Value) -> Result<Tool, String> {
     let bin = match table.get("bin") {
         Some(Value::String(bin)) if is_w3d(bin) => {
             return Err(format!(
-                "bin = \"{bin}\" ist nicht erlaubt: w3d selbst ist kein Werkzeug eines ICM."
+                "bin = \"{bin}\" ist nicht erlaubt: w3d selbst ist kein Werkzeug eines Workspace."
             ))
         }
         Some(Value::String(bin)) if plain_name(bin) => bin.clone(),

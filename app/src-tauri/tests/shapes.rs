@@ -30,7 +30,10 @@ fn tool(id: &str, install: InstallState, auth: AuthState, login: LoginNeeds) -> 
         auth,
         login,
         update_waits: false,
-        hints: vec![Hint::new("icm_auth", "Die Anmeldung prüft das ICM selbst.")],
+        hints: vec![Hint::new(
+            "icm_auth",
+            "Die Anmeldung prüft der Workspace selbst.",
+        )],
     }
 }
 

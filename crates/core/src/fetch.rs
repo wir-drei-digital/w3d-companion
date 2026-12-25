@@ -44,7 +44,7 @@ pub struct FetchOptions {
     pub on_line: Option<LineSink>,
 }
 
-const GIT_MISSING: &str = "Auf diesem Rechner fehlt git. Die App holt ein ICM mit git. Installiere es (auf dem Mac mit den Entwicklerwerkzeugen von Apple, unter Windows von git-scm.com) und hol das ICM dann noch einmal.";
+const GIT_MISSING: &str = "Auf diesem Rechner fehlt git. Die App holt einen Workspace mit git. Installiere es (auf dem Mac mit den Entwicklerwerkzeugen von Apple, unter Windows von git-scm.com) und hol den Workspace dann noch einmal.";
 
 /// The remote, if it is a plain `https://` address with a host and a path, no
 /// user or password, no query or fragment. The reason never repeats the input.
@@ -69,7 +69,7 @@ pub fn check_remote(remote: &str) -> Result<String, String> {
         return refuse("Der Adresse fehlt der Server.");
     }
     if url.path().len() <= 1 {
-        return refuse("Der Adresse fehlt der Pfad zum ICM.");
+        return refuse("Der Adresse fehlt der Pfad zum Workspace.");
     }
     if url.query().is_some() || url.fragment().is_some() {
         return refuse("Die Adresse trägt einen Zusatz nach ? oder #.");
@@ -217,12 +217,12 @@ fn own_failure(stderr: &str, name: &str, origin: &str, host: &str) -> String {
         "could not read password",
     ]) {
         return format!(
-            "git hat für «{name}» von w3d keine Anmeldung bekommen. Prüf, ob w3d auf diesem Rechner die neueste Version ist, und hol es dann noch einmal."
+            "git hat für «{name}» von w3d keine Anmeldung bekommen. Prüf, ob w3d auf diesem Rechner die neueste Version ist, und hol «{name}» dann noch einmal."
         );
     }
     if has(&["' not found", "returned error: 403", "returned error: 404"]) {
         return format!(
-            "Du hast keinen Zugang zu «{name}», oder die Cloud hat dieses ICM nicht mehr. Bitte die Person, die eure Cloud verwaltet, dir Zugang zu geben."
+            "Du hast keinen Zugang zu «{name}», oder die Cloud hat diesen Workspace nicht mehr. Bitte die Person, die eure Cloud verwaltet, dir Zugang zu geben."
         );
     }
     if has(&["returned error: 429", "returned error: 503", "rate limit"]) {
@@ -328,7 +328,7 @@ impl App {
             }
             let names: Vec<&str> = list.icms.iter().map(|i| i.name.as_str()).collect();
             return Err(Error::failed(format!(
-                "Die Cloud nennt kein ICM «{shown}». Sie nennt: {}.",
+                "Die Cloud nennt keinen Workspace «{shown}». Sie nennt: {}.",
                 printable(&names.join(", "))
             )));
         };

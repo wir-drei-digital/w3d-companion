@@ -707,7 +707,7 @@ fn managed_by_icm_refuses_with_a_sentence() {
         .install("icm-pim", false)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("ICM selbst"), "{err}");
+    assert!(err.contains("Workspace selbst"), "{err}");
     assert!(world.http.sent().is_empty());
 }
 

@@ -378,7 +378,7 @@ fn a_folder_name_that_steers_a_terminal_is_shown_without_that() {
     for (name, shown) in [
         ("Muster\u{1b}[31m Bau\r", "Muster Bau"),
         ("Muster\u{202e}Bau", "Muster Bau"),
-        ("\u{7}", "ICM"),
+        ("\u{7}", "Workspace"),
     ] {
         let world = World::new();
         let folder = world.dir.path().join(name);

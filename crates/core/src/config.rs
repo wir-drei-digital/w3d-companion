@@ -97,7 +97,7 @@ impl Config {
                 let aside = file.with_extension("json.broken");
                 let broken = match std::fs::rename(&file, &aside) {
                     Ok(()) => format!(
-                        "Die Konfiguration war beschädigt. Sie liegt jetzt als {} daneben, w3d hat neu begonnen. Wähle dein ICM wieder.",
+                        "Die Konfiguration war beschädigt. Sie liegt jetzt als {} daneben, w3d hat neu begonnen. Wähle deinen Workspace wieder.",
                         aside.display()
                     ),
                     Err(e) => format!(

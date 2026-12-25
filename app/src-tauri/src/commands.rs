@@ -360,7 +360,7 @@ auth = { type = "none" }
         use_icm(&app, &folder).unwrap();
         let error = install(&app, "pim").unwrap_err();
         assert_eq!(error.code, "failed");
-        assert!(error.message.contains("ICM"), "{}", error.message);
+        assert!(error.message.contains("Workspace"), "{}", error.message);
         assert_eq!(update(&app, "nope").unwrap_err().code, "unknown_tool");
     }
 

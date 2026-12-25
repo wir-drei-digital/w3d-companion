@@ -351,7 +351,7 @@ pub fn target(
 }
 
 /// The hint of a tool the ICM brings itself and that names a sign-in.
-pub const ICM_AUTH: &str = "Die Anmeldung prüft das ICM selbst.";
+pub const ICM_AUTH: &str = "Die Anmeldung prüft der Workspace selbst.";
 
 pub fn tool_status(
     env: &dyn Env,

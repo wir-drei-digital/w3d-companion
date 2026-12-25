@@ -133,7 +133,7 @@ impl App {
         };
         let Source::GithubRelease { repo, .. } = &tool.source else {
             return Err(Error::failed(format!(
-                "«{}» bringt das ICM selbst mit, w3d installiert es nicht.",
+                "«{}» bringt der Workspace selbst mit, w3d installiert es nicht.",
                 tool.title
             )));
         };
@@ -195,7 +195,7 @@ impl App {
             {
                 let message = if tool.version.is_some() {
                     format!(
-                        "«{}» ist mit {version} neuer als {target}, mit dem dieses ICM geprüft ist. w3d stuft nicht von selbst zurück. Mit w3d install {id} --pinned setzt du es auf {target}.",
+                        "«{}» ist mit {version} neuer als {target}, mit dem dieser Workspace geprüft ist. w3d stuft nicht von selbst zurück. Mit w3d install {id} --pinned setzt du es auf {target}.",
                         tool.title
                     )
                 } else {

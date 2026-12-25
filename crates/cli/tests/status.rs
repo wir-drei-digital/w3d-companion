@@ -98,7 +98,7 @@ fn icm_use_then_status_json_is_one_line() {
 }
 
 /// The one sentence for an ICM without `icm.toml`.
-const NO_MANIFEST: &str = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
+const NO_MANIFEST: &str = "Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
 
 /// Exit code, standard output and standard error.
 fn said(home: &Path, args: &[&str]) -> (Option<i32>, String, String) {
@@ -116,7 +116,7 @@ fn chosen_without_manifest(home: &Path) -> String {
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     assert_eq!(
         stdout,
-        format!("ICM gewählt: muster-bau ({path})\n{NO_MANIFEST}\n")
+        format!("Workspace gewählt: muster-bau ({path})\n{NO_MANIFEST}\n")
     );
     path
 }
@@ -143,7 +143,7 @@ fn an_icm_without_manifest_is_chosen_and_its_status_reads_well() {
 
     let (code, stdout, _) = said(home.path(), &["whoami"]);
     assert_eq!(code, Some(0));
-    assert!(stdout.contains("ICM: muster-bau ("), "{stdout}");
+    assert!(stdout.contains("Workspace: muster-bau ("), "{stdout}");
     assert!(!stdout.contains("Werkzeuge"), "{stdout}");
 }
 
@@ -273,7 +273,7 @@ fn install_refuses_a_tool_of_the_icm_and_an_unknown_one() {
     chosen(home.path());
     let out = w3d(home.path(), &["install", "icm-pim"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("ICM selbst"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Workspace selbst"));
     let out = w3d(home.path(), &["install", "nope"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("nope"));

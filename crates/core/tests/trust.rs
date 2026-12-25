@@ -146,7 +146,7 @@ auth = { type = "browser" }
     assert!(
         pim.hints
             .iter()
-            .any(|h| h.message == "Die Anmeldung prüft das ICM selbst."),
+            .any(|h| h.message == "Die Anmeldung prüft der Workspace selbst."),
         "{:?}",
         pim.hints
     );

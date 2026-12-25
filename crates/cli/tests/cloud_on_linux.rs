@@ -202,7 +202,7 @@ fn an_icm_without_a_manifest_is_fetched_with_exit_0() {
         assert_eq!(out.status.code(), Some(0), "{error}");
         (String::from_utf8(out.stdout).unwrap(), error)
     };
-    let sentence = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
+    let sentence = "Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
     let (stdout, stderr) = fetch("eins", &[]);
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 2, "{stdout}");

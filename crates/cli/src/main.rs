@@ -22,7 +22,7 @@ use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 #[command(
     name = "w3d",
     version,
-    about = "Die CLIs eines ICM: Version, Update, Anmeldung. Mail, Kontakte, Nachrichten und Auslöser über den Hub."
+    about = "Die CLIs eines Workspace: Version, Update, Anmeldung. Mail, Kontakte, Nachrichten und Auslöser über den Hub."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -31,12 +31,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Ein ICM wählen.
+    /// Einen Workspace wählen.
     Icm {
         #[command(subcommand)]
         command: IcmCmd,
     },
-    /// ICM, Cloud und je Werkzeug Installation, Version, Ziel und Anmeldung.
+    /// Workspace, Cloud und je Werkzeug Installation, Version, Ziel und Anmeldung.
     Status {
         /// Eine Zeile JSON.
         #[arg(long)]
@@ -91,7 +91,7 @@ enum Cmd {
         #[command(subcommand)]
         command: tools::TriggerCmd,
     },
-    /// Wo w3d läuft, für wen, mit welcher Cloud und welchem ICM.
+    /// Wo w3d läuft, für wen, mit welcher Cloud und welchem Workspace.
     Whoami {
         /// Eine Zeile JSON.
         #[arg(long)]
@@ -110,7 +110,7 @@ enum CloudCmd {
     Connect {
         address: String,
         /// Mit einem Code statt im Browser, für einen Rechner ohne Browser.
-        /// So zeigt die Cloud dem Rechner die Liste der ICMs nicht.
+        /// So zeigt die Cloud dem Rechner die Liste der Workspaces nicht.
         #[arg(long)]
         code: bool,
     },
@@ -124,20 +124,20 @@ enum CloudCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Holt ein ICM der Cloud mit git in einen leeren oder neuen Ordner und wählt es.
-    /// Liegt es in deiner Cloud, genügt die Verbindung dieses Rechners. Bei einem anderen
+    /// Holt einen Workspace der Cloud mit git in einen leeren oder neuen Ordner und wählt ihn.
+    /// Liegt er in deiner Cloud, genügt die Verbindung dieses Rechners. Bei einem anderen
     /// git-Server zählt deine eigene Anmeldung dort (Schlüsselbund, SSH, Browser).
     Fetch {
         /// Name oder ID des ICM, wie `w3d cloud icms` es nennt.
         icm: String,
-        /// Der Ordner für das ICM. Er darf nicht bestehen oder muss leer sein.
+        /// Der Ordner für den Workspace. Er darf nicht bestehen oder muss leer sein.
         folder: PathBuf,
         #[arg(long)]
         json: bool,
     },
     /// Vergisst die Verbindung.
     Disconnect,
-    /// Der Credential Helper, den git in einem geholten ICM selbst aufruft.
+    /// Der Credential Helper, den git in einem geholten Workspace selbst aufruft.
     #[command(hide = true)]
     GitCredential {
         /// Die Cloud, für die diese Zeile im Klon steht.
@@ -149,7 +149,7 @@ enum CloudCmd {
 
 #[derive(Subcommand)]
 enum IcmCmd {
-    /// Merkt sich das ICM in diesem Ordner.
+    /// Merkt sich den Workspace in diesem Ordner.
     Use { folder: PathBuf },
 }
 
@@ -218,7 +218,7 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         } => {
             let icm = app.use_icm(&folder)?;
             println!(
-                "ICM gewählt: {} ({})",
+                "Workspace gewählt: {} ({})",
                 printable(&icm.name),
                 shown(&icm.path)
             );
@@ -465,7 +465,7 @@ fn print_place(app: &App) {
     }
 }
 
-const CODE_LIMIT: &str = "Mit Code verbunden: So nennt die Cloud diesem Rechner weder dich noch die ICMs. Für die Liste der ICMs verbinde im Browser: w3d cloud connect <adresse>";
+const CODE_LIMIT: &str = "Mit Code verbunden: So nennt die Cloud diesem Rechner weder dich noch die Workspaces. Für die Liste der Workspaces verbinde im Browser: w3d cloud connect <adresse>";
 
 /// The cloud as lines for a person: address, who, this machine, the kind.
 fn cloud_text(status: &CloudStatus) -> String {
@@ -611,7 +611,10 @@ fn install_text(tool: &ToolStatus) -> String {
         },
         InstallState::Installed { version, .. } => format!("{version} aktuell"),
         InstallState::Elsewhere { version, path } => {
-            format!("{version} im alten ICM-Ordner {}", path.display())
+            format!(
+                "{version} im alten Ordner der Workspaces {}",
+                path.display()
+            )
         }
         InstallState::UpdateAvailable { version, .. } => match &tool.target {
             Some(t) => format!("{version} Update auf {t}"),
@@ -621,7 +624,7 @@ fn install_text(tool: &ToolStatus) -> String {
             Some(t) => format!("{version} neuer als die geprüfte Version {t}"),
             None => format!("{version} neuer als die geprüfte Version"),
         },
-        InstallState::ManagedByIcm => "vom ICM mitgebracht".into(),
+        InstallState::ManagedByIcm => "vom Workspace mitgebracht".into(),
         InstallState::Unreadable { reason } => format!("nicht lesbar: {reason}"),
     }
 }
@@ -647,7 +650,7 @@ mod tests {
             path: PathBuf::from("/x/muster-bau"),
             manifest: None,
         };
-        let sentence = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.\n";
+        let sentence = "Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.\n";
         assert_eq!(
             fetched_text(&info, false),
             (

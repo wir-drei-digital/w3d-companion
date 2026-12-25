@@ -804,7 +804,7 @@ impl App {
             Authorized::Response(response) => response,
             Authorized::NoAccess => {
                 return Ok(empty(
-                    "Dieser Rechner ist mit einem Code verbunden. So zeigt die Cloud ihm die Liste der ICMs nicht. Verbinde ihn im Browser neu, dann erscheint sie hier. Oder wähle den Ordner deines ICM auf diesem Rechner.".into(),
+                    "Dieser Rechner ist mit einem Code verbunden. So zeigt die Cloud ihm die Liste der Workspaces nicht. Verbinde ihn im Browser neu, dann erscheint sie hier. Oder wähle den Ordner deines Workspace auf diesem Rechner.".into(),
                 ))
             }
             Authorized::Refused => {
@@ -821,10 +821,10 @@ impl App {
             200 => {}
             401 | 403 => {
                 return Ok(empty(
-                    "Die Cloud zeigt diesem Rechner die Liste der ICMs nicht. Wähle den Ordner, in dem dein ICM liegt.".into(),
+                    "Die Cloud zeigt diesem Rechner die Liste der Workspaces nicht. Wähle den Ordner, in dem dein Workspace liegt.".into(),
                 ))
             }
-            status => return Ok(empty(format!("Die Cloud antwortete auf die Liste der ICMs mit {status}."))),
+            status => return Ok(empty(format!("Die Cloud antwortete auf die Liste der Workspaces mit {status}."))),
         }
         let body = response.read_all().ok().and_then(json).unwrap_or_default();
         let icms = body

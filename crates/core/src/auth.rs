@@ -190,7 +190,7 @@ impl App {
     fn installed(&self, tool: &Tool) -> Result<PathBuf, Error> {
         if tool.source == Source::Icm {
             return Err(Error::failed(format!(
-                "«{}» bringt das ICM selbst mit. {ICM_AUTH}",
+                "«{}» bringt der Workspace selbst mit. {ICM_AUTH}",
                 tool.title
             )));
         }

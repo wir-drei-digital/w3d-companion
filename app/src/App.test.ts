@@ -106,7 +106,7 @@ describe('without an ICM', () => {
   it('a remembered ICM that is gone shows its sentence on the first screen', async () => {
     const s = scenario('first');
     const gone =
-      'Den Ordner /x deines ICM gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>';
+      'Den Ordner /x deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>';
     s.failures = { status: gone };
     start(s);
     expect((await screen.findByRole('alert')).textContent).toBe(gone);
@@ -131,7 +131,7 @@ describe('without an ICM', () => {
 
   it('something that is no folder stays on the first screen with its sentence', async () => {
     const s = scenario('first');
-    const refused = '/x/brief.md ist kein Ordner. Wähle den Ordner, in dem dein ICM liegt.';
+    const refused = '/x/brief.md ist kein Ordner. Wähle den Ordner, in dem dein Workspace liegt.';
     s.failures = { choose_folder: refused };
     start(s);
     await fireEvent.click(await screen.findByRole('button', { name: 'Ordner auf diesem Rechner wählen' }));
@@ -141,7 +141,7 @@ describe('without an ICM', () => {
 
   it('the first screen does not ask for an icm.toml', async () => {
     start(scenario('first'));
-    const text = (await screen.findByText(/Wähle den Ordner, in dem dein ICM liegt/)).textContent!;
+    const text = (await screen.findByText(/Wähle den Ordner, in dem dein Workspace liegt/)).textContent!;
     expect(text).not.toContain('erkennt');
   });
 
@@ -297,7 +297,7 @@ describe('with an ICM', () => {
       ['Anmelden', 'Nach ~/.icm/bin holen'],
     ],
     ['Google Ads', ['neuer als die geprüfte Version 0.4.0', 'angemeldet'], ['Abmelden']],
-    ['Mail und Kalender', ['vom ICM mitgebracht', 'Die Anmeldung prüft das ICM selbst.'], []],
+    ['Mail und Kalender', ['vom ICM mitgebracht', 'Die Anmeldung prüft der Workspace selbst.'], []],
     ['board', ['nicht lesbar', 'Es fehlt «bin»'], []],
   ];
 

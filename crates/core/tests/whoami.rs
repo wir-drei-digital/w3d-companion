@@ -265,7 +265,7 @@ fn in_a_sandbox_the_icm_is_the_one_around_the_current_folder() {
     );
     let text = whoami::text(&who);
     assert!(
-        text.contains(&format!("ICM: muster 1.2.0 ({})\n", icm.display())),
+        text.contains(&format!("Workspace: muster 1.2.0 ({})\n", icm.display())),
         "{text}"
     );
 }
@@ -480,7 +480,7 @@ fn on_a_device_the_icm_is_the_chosen_one_with_its_tools() {
     assert_eq!(icm.version.as_deref(), Some("1.2.0"));
     assert_eq!(icm.path, std::fs::canonicalize(&folder).unwrap());
     let text = whoami::text(&who);
-    assert!(text.contains("ICM: Muster Bau 1.2.0 ("), "{text}");
+    assert!(text.contains("Workspace: Muster Bau 1.2.0 ("), "{text}");
     // icm-pim comes with the ICM and needs no sign-in: ready. bexio and
     // Twenty CRM are not installed: open.
     assert!(text.contains("Werkzeuge: 1 bereit, 2 offen\n"), "{text}");
@@ -495,7 +495,7 @@ fn on_a_device_a_chosen_icm_without_a_manifest_counts_and_no_tools_are_told() {
     let who = world.app().whoami(false);
     let text = whoami::text(&who);
     assert!(
-        text.contains(&format!("ICM: muster-bau ({})\n", folder.display())),
+        text.contains(&format!("Workspace: muster-bau ({})\n", folder.display())),
         "{text}"
     );
     assert!(!text.contains("Werkzeuge"), "{text}");
@@ -505,7 +505,7 @@ fn on_a_device_a_chosen_icm_without_a_manifest_counts_and_no_tools_are_told() {
     let who = world.app().whoami(true);
     assert_eq!(as_json(&who)["icm"]["version"], json!("1.4.0"));
     let text = whoami::text(&who);
-    assert!(text.contains("ICM: muster-bau 1.4.0 ("), "{text}");
+    assert!(text.contains("Workspace: muster-bau 1.4.0 ("), "{text}");
 }
 
 #[test]
@@ -544,5 +544,5 @@ fn a_control_character_in_the_path_of_the_icm_does_not_reach_the_terminal() {
         path: PathBuf::from("/x/\u{1b}[31mrot\r"),
     });
     let text = whoami::text(&who);
-    assert!(text.contains("ICM: muster (/x/rot)\n"), "{text}");
+    assert!(text.contains("Workspace: muster (/x/rot)\n"), "{text}");
 }

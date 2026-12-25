@@ -9,7 +9,7 @@
       "hints": [
         {
           "code": "icm_auth",
-          "message": "Die Anmeldung prüft das ICM selbst."
+          "message": "Die Anmeldung prüft der Workspace selbst."
         }
       ],
       "id": "missing",
@@ -104,7 +104,7 @@
       "hints": [
         {
           "code": "icm_auth",
-          "message": "Die Anmeldung prüft das ICM selbst."
+          "message": "Die Anmeldung prüft der Workspace selbst."
         }
       ],
       "id": "installed",
@@ -145,7 +145,7 @@
           "hints": [
             {
               "code": "icm_auth",
-              "message": "Die Anmeldung prüft das ICM selbst."
+              "message": "Die Anmeldung prüft der Workspace selbst."
             }
           ],
           "id": "installed",
@@ -213,7 +213,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "missing",
@@ -235,7 +235,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "installed",
@@ -260,7 +260,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "elsewhere",
@@ -285,7 +285,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "update_available",
@@ -309,7 +309,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "newer_than_pinned",
@@ -333,7 +333,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "managed_by_icm",
@@ -355,7 +355,7 @@
         "hints": [
           {
             "code": "icm_auth",
-            "message": "Die Anmeldung prüft das ICM selbst."
+            "message": "Die Anmeldung prüft der Workspace selbst."
           }
         ],
         "id": "unreadable",

@@ -483,7 +483,7 @@ fn a_clone_without_an_icm_toml_is_fetched_and_chosen() {
 fn a_broken_icm_toml_in_the_clone_keeps_its_sentence() {
     for (text, sentence) in [
         ("schema = ", "kein gültiges TOML"),
-        ("schema = 99\n", "Die App ist zu alt für dieses ICM"),
+        ("schema = 99\n", "Die App ist zu alt für diesen Workspace"),
     ] {
         for place in ["icm.toml", "_system/icm.toml"] {
             let world = World::new();

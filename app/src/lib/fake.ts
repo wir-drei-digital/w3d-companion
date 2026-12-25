@@ -58,11 +58,11 @@ export const BROWSER_BUSY =
   'Es läuft schon eine Anmeldung im Browser. Schliess sie ab oder brich sie ab, dann starte die nächste.';
 
 /** The hint of the core (`manifest::NO_MANIFEST`) for an ICM without `icm.toml`. */
-export const NO_MANIFEST = 'Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.';
+export const NO_MANIFEST = 'Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.';
 
 /** The hint of the core (`cloud.rs`) when a machine connected by code asks for the list. */
 export const CODE_HINT =
-  'Dieser Rechner ist mit einem Code verbunden. So zeigt die Cloud ihm die Liste der ICMs nicht. Verbinde ihn im Browser neu, dann erscheint sie hier. Oder wähle den Ordner deines ICM auf diesem Rechner.';
+  'Dieser Rechner ist mit einem Code verbunden. So zeigt die Cloud ihm die Liste der Workspaces nicht. Verbinde ihn im Browser neu, dann erscheint sie hier. Oder wähle den Ordner deines Workspace auf diesem Rechner.';
 
 /** The sentences of the core (`cloud.rs`) for a sign-in in the browser that
  * fails, with the names of the samples. */
@@ -87,7 +87,7 @@ export const connectedAsAnna = (origin = 'https://muster.wirdrei.cloud'): CloudS
  * names of the samples. */
 export const FETCH_FAILURES: Record<string, string> = {
   'git fehlt':
-    'Auf diesem Rechner fehlt git. Die App holt ein ICM mit git. Installiere es (auf dem Mac mit den Entwicklerwerkzeugen von Apple, unter Windows von git-scm.com) und hol das ICM dann noch einmal.',
+    'Auf diesem Rechner fehlt git. Die App holt einen Workspace mit git. Installiere es (auf dem Mac mit den Entwicklerwerkzeugen von Apple, unter Windows von git-scm.com) und hol den Workspace dann noch einmal.',
   'Anmeldung beim git-Server':
     'Die Anmeldung bei git.muster.ch hat nicht geklappt oder wurde abgelehnt. Melde dich bei git.muster.ch mit git an, etwa über den Browser oder deinen Schlüssel, und hol «Muster Bau» dann noch einmal.',
   'Ordner nicht leer':
@@ -157,7 +157,7 @@ export class FakeBackend implements Backend {
 
   private tool(id: string): ToolStatus {
     const tool = this.scenario.tools.find((t) => t.id === id);
-    if (!tool) throw err(`Das ICM kennt kein Werkzeug «${id}».`, 'unknown_tool');
+    if (!tool) throw err(`Der Workspace kennt kein Werkzeug «${id}».`, 'unknown_tool');
     return tool;
   }
 
@@ -170,7 +170,7 @@ export class FakeBackend implements Backend {
     this.record('status');
     this.fail('status');
     if (!this.scenario.icm) {
-      throw err('Es ist kein ICM gewählt. Wähle eines mit: w3d icm use <ordner>', 'no_icm');
+      throw err('Es ist kein Workspace gewählt. Wähle einen mit: w3d icm use <ordner>', 'no_icm');
     }
     // Like the core: without a manifest there are no tools, and one hint.
     const bare = this.scenario.icm.manifest === null;
@@ -394,7 +394,7 @@ export class FakeBackend implements Backend {
       throw err(`Das Holen von «${icm?.name ?? id}» ist abgebrochen. Was git schon geholt hatte, ist wieder weg.`);
     }
     this.fail('cloud_fetch', id);
-    if (!icm) throw err(`Die Cloud nennt kein ICM «${id}».`);
+    if (!icm) throw err(`Die Cloud nennt keinen Workspace «${id}».`);
     const path = `${place}/${folderName(icm.name)}`;
     const info: IcmInfo = this.scenario.fetchedWithoutManifest
       ? { name: folderName(icm.name), version: null, path, manifest: null }
@@ -518,7 +518,7 @@ export function everyState(): ToolStatus[] {
       install: { state: 'managed_by_icm' },
       auth: { state: 'not_needed' },
       login: { kind: 'nothing' },
-      hints: [{ code: 'icm_auth', message: 'Die Anmeldung prüft das ICM selbst.' }],
+      hints: [{ code: 'icm_auth', message: 'Die Anmeldung prüft der Workspace selbst.' }],
     }),
     tool({
       id: 'board',

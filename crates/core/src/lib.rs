@@ -36,18 +36,18 @@ pub use status::{AuthState, InstallState, ToolStatus};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {
-    #[error("Es ist kein ICM gewählt. Wähle eines mit: w3d icm use <ordner>")]
+    #[error("Es ist kein Workspace gewählt. Wähle einen mit: w3d icm use <ordner>")]
     NoIcm,
-    #[error("Den Ordner {0} deines ICM gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>")]
+    #[error("Den Ordner {0} deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>")]
     FolderGone(PathBuf),
     /// A tool was named, but the ICM has no manifest and so no tools.
     #[error("{}", manifest::NO_MANIFEST)]
     NoManifest,
     #[error("{0}")]
     BadManifest(String),
-    #[error("Dieses ICM verlangt schema {found}, w3d kennt nur schema {known}. Die App ist zu alt für dieses ICM, aktualisiere sie.")]
+    #[error("Dieser Workspace verlangt schema {found}, w3d kennt nur schema {known}. Die App ist zu alt für diesen Workspace, aktualisiere sie.")]
     SchemaTooNew { found: i64, known: i64 },
-    #[error("Das ICM kennt kein Werkzeug «{0}».")]
+    #[error("Der Workspace kennt kein Werkzeug «{0}».")]
     UnknownTool(String),
     #[error("{0}")]
     Failed(String),
@@ -209,7 +209,7 @@ impl App {
         })?;
         if !folder.is_dir() {
             return Err(Error::failed(format!(
-                "{} ist kein Ordner. Wähle den Ordner, in dem dein ICM liegt.",
+                "{} ist kein Ordner. Wähle den Ordner, in dem dein Workspace liegt.",
                 folder.display()
             )));
         }
@@ -300,7 +300,7 @@ fn still_there(folder: &Path) -> Result<(), Error> {
     match std::fs::metadata(folder) {
         Ok(meta) if meta.is_dir() => Ok(()),
         Err(e) if !matches!(e.kind(), NotFound | NotADirectory) => Err(Error::failed(format!(
-            "Der Ordner {} deines ICM lässt sich nicht lesen: {e}",
+            "Der Ordner {} deines Workspace lässt sich nicht lesen: {e}",
             folder.display()
         ))),
         _ => Err(Error::FolderGone(folder.to_path_buf())),

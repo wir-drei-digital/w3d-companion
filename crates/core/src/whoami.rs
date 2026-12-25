@@ -392,7 +392,7 @@ pub fn text(who: &Whoami) -> String {
             .map(|v| format!(" {}", printable(v)))
             .unwrap_or_default();
         lines.push(format!(
-            "ICM: {}{version} ({})",
+            "Workspace: {}{version} ({})",
             printable(&icm.name),
             printable(&icm.path.display().to_string())
         ));
