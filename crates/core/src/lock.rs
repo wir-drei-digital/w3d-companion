@@ -36,6 +36,7 @@ pub(crate) fn acquire(path: &Path, wait: Duration) -> Result<Held, Error> {
         ))
     };
     if let Some(dir) = path.parent() {
+        crate::config::check_dir(dir).map_err(Error::failed)?;
         crate::config::create_dir(dir).map_err(broken)?;
     }
     let file = OpenOptions::new()

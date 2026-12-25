@@ -33,9 +33,23 @@ pub fn dir(env: &dyn Env) -> PathBuf {
     env.config_dir().join("w3d")
 }
 
-/// Creates the folder of `w3d` and what is missing above it. On unix only this
-/// user gets into a folder made here; one that exists stays as it is.
+/// Without a home the folder of `w3d` would hang on the folder a call happens to
+/// stand in: `Err` is the sentence for the person.
+pub(crate) fn check_dir(path: &Path) -> Result<(), String> {
+    if path.is_absolute() {
+        return Ok(());
+    }
+    Err(format!(
+        "w3d findet den Ordner für deine Einstellungen nicht, «{}» ist kein vollständiger Pfad. Setz HOME auf deinen persönlichen Ordner und versuche es noch einmal.",
+        path.display()
+    ))
+}
+
+/// Creates the folder of `w3d` and what is missing above it, never a relative
+/// one (`check_dir`). On unix only this user gets into a folder made here; one
+/// that exists stays as it is.
 pub(crate) fn create_dir(path: &Path) -> std::io::Result<()> {
+    check_dir(path).map_err(std::io::Error::other)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -56,6 +70,13 @@ impl Config {
     /// `config.json.broken`, so the next save does not wipe it, and `broken`
     /// says so.
     pub fn load(env: &dyn Env) -> Config {
+        // What lies in a relative folder is not from `w3d`: it writes none there.
+        if let Err(sentence) = check_dir(&dir(env)) {
+            return Config {
+                broken: Some(sentence),
+                ..Config::default()
+            };
+        }
         let file = config_file(env);
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,

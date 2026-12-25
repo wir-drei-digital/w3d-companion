@@ -422,3 +422,46 @@ fn a_store_that_neither_reads_nor_deletes_keeps_the_connection() {
     let config = std::fs::read_to_string(world.env.home.join("config/w3d/config.json")).unwrap();
     assert!(config.contains(HUB), "{config}");
 }
+
+/// Without a home the folder of the settings would be a relative one.
+#[test]
+fn without_a_home_nothing_is_created_and_one_sentence_says_so() {
+    use w3d_core::config::{dir, Cache, Config};
+    let home = std::path::Path::new("w3d-test-without-a-home");
+    let mut world = World::new();
+    let icm = world.dir.path().join("icm");
+    std::fs::create_dir(&icm).unwrap();
+    world.env = FakeEnv::new(home);
+    assert!(!dir(&world.env).is_absolute());
+    let sentence = Config::load(&world.env).broken.unwrap();
+    assert!(sentence.contains("Setz HOME"), "{sentence}");
+
+    // The lock comes before the store, so the store is never asked.
+    start(&world);
+    world.http.post(
+        &poll_url(),
+        reply(
+            200,
+            format!(r#"{{"runner_token":"rt","refresh_token":"{REFRESH}"}}"#),
+        ),
+    );
+    let app = world.app();
+    app.cloud_connect(HUB).unwrap();
+    assert_eq!(app.cloud_poll().unwrap_err().to_string(), sentence);
+    assert_eq!(app.cloud_disconnect().unwrap_err().to_string(), sentence);
+    let asked = world
+        .secrets
+        .asked
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(asked, 0);
+
+    let refused = [
+        app.use_icm(&icm).unwrap_err().to_string(),
+        Config::default().save(&world.env).unwrap_err().to_string(),
+        Cache::default().save(&world.env).unwrap_err().to_string(),
+    ];
+    for error in refused {
+        assert!(error.contains(&sentence), "{error}");
+    }
+    assert!(!home.exists(), "nothing in the folder of the call");
+}

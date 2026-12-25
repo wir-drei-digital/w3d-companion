@@ -40,12 +40,7 @@ impl SignInFile {
         if (service, account) != (SERVICE, ACCOUNT) {
             return Err("w3d speichert hier nur die Anmeldung an der Cloud.".into());
         }
-        if !self.dir.is_absolute() {
-            return Err(format!(
-                "w3d findet den Ordner für deine Einstellungen nicht, «{}» ist kein vollständiger Pfad. Setz HOME auf deinen persönlichen Ordner und versuche es noch einmal.",
-                self.dir.display()
-            ));
-        }
+        crate::config::check_dir(&self.dir)?;
         Ok(self.dir.join(FILE))
     }
 
