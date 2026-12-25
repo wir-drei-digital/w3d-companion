@@ -405,6 +405,8 @@ impl App {
     /// time; a started one that ran out of time gives way.
     pub fn cloud_browser_start(&self, input: &str) -> Result<BrowserStart, Error> {
         let origin = origin(input)?;
+        // Before the person confirms something the app could not finish.
+        self.http.ready().map_err(Error::failed)?;
         let mut slot = self.sign_in.lock().expect("sign-in lock");
         match &slot.attempt {
             Some(attempt) if Instant::now() < attempt.deadline => {

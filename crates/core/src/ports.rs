@@ -136,6 +136,13 @@ impl HttpResponse {
 /// as a response; `Err` means no answer at all (no network, broken connection).
 pub trait Http: Send + Sync {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String>;
+
+    /// Whether it can send at all; `Err` is the sentence for the person when
+    /// the settings of this machine keep it from that (`SSL_CERT_FILE`). For
+    /// calls that do not pass on why a request failed.
+    fn ready(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]

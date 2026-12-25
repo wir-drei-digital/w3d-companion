@@ -106,6 +106,11 @@ the token of the cloud only in the keychain, never in a file. The access token o
 in memory; the git of an ICM from the cloud gets one when it asks. An empty `cloud.lock` beside the
 settings lets only one program renew the sign-in at a time.
 
+If your network or your cloud uses certificates of its own, name them in a PEM file with
+`SSL_CERT_FILE=/path/to/certs.pem`. `w3d` and the window trust them in addition to the built-in
+roots, never instead of them, and a file without a certificate stops every call over the network
+with a sentence. `git` does not read this variable; its own setting is `http.sslCAInfo`.
+
 ### Sandbox and device
 
 `w3d` knows where it runs by the place, not by a file: it is in a **sandbox** (a pod of the cloud)

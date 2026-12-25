@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     }
     let mut app = App::new(
         Box::new(RealEnv),
-        Box::new(UreqHttp::default()),
+        Box::new(UreqHttp::from_env()),
         Box::new(ProcessRunner),
         Box::new(KeyringSecrets),
     )

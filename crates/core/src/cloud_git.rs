@@ -114,10 +114,12 @@ pub(crate) enum Stop {
     Busy,
     /// The keychain or the lock file; `w3d cloud status` names the reason.
     NoSignIn,
+    /// `SSL_CERT_FILE` names a file of no use; `w3d cloud status` says why.
+    CertFile,
 }
 
 impl Stop {
-    pub(crate) const ALL: [Stop; 7] = [
+    pub(crate) const ALL: [Stop; 8] = [
         Stop::NotConnected,
         Stop::Expired,
         Stop::Revoked,
@@ -125,6 +127,7 @@ impl Stop {
         Stop::Unreachable,
         Stop::Busy,
         Stop::NoSignIn,
+        Stop::CertFile,
     ];
 
     pub(crate) fn sentence(self, origin: &str) -> String {
@@ -146,6 +149,7 @@ impl Stop {
             }
             Stop::Busy => lock::BUSY.to_string(),
             Stop::NoSignIn => "w3d kommt nicht an die gespeicherte Anmeldung dieses Rechners, den Grund zeigt dir: w3d cloud status".to_string(),
+            Stop::CertFile => "Die Datei, die SSL_CERT_FILE nennt, gibt w3d kein Zertifikat, den Grund zeigt dir: w3d cloud status".to_string(),
         }
     }
 }
@@ -267,6 +271,7 @@ impl App {
 
     /// A fresh access token for the git of the cloud at `origin`.
     fn git_token(&self, origin: &str) -> Result<Secret, Stop> {
+        self.http.ready().map_err(|_| Stop::CertFile)?;
         let renewed = self.refresh(origin).map_err(|e| match e {
             Error::Failed(message) if message == lock::BUSY => Stop::Busy,
             _ => Stop::NoSignIn,

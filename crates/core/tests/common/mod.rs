@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 #[cfg(unix)]
 pub mod git;
+#[cfg(unix)]
+pub mod tls;
 
 use std::collections::HashMap;
 use std::io::Read;

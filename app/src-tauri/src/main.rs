@@ -227,7 +227,7 @@ fn main() {
     let git_helper = place::placed_at(&env);
     let core = App::new(
         Box::new(env),
-        Box::new(UreqHttp::default()),
+        Box::new(UreqHttp::from_env()),
         Box::new(ProcessRunner),
         Box::new(KeyringSecrets),
     )

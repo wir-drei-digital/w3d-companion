@@ -211,6 +211,7 @@ fn pod_call(http: &dyn Http, access: &Access, name: &str, args: Value) -> Result
     if let Some(session) = &access.session {
         request = request.header("x-w3d-session", session.clone());
     }
+    http.ready().map_err(HubError::Unreachable)?;
     let unreachable = || HubError::Unreachable(UNREACHABLE.into());
     let response = http.send(&request).map_err(|_| unreachable())?;
     let status = response.status;

@@ -366,24 +366,92 @@ pub const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// the program that keeps the pipes open does not hold up the answer longer.
 const READER_GRACE: Duration = Duration::from_secs(2);
 
-/// Blocking HTTPS with ureq. Follows no redirect; the core does that.
+/// Blocking HTTPS with ureq. Follows no redirect; the core does that. Trusts
+/// the built-in roots, and the certificates of one more file if it is given.
+#[derive(Default)]
 pub struct UreqHttp {
-    agent: ureq::Agent,
+    extra_certs: Option<PathBuf>,
+    /// Made with the first request: a file that is of no use only stops what
+    /// needs the network.
+    agent: std::sync::OnceLock<Result<ureq::Agent, String>>,
 }
 
-impl Default for UreqHttp {
-    fn default() -> Self {
+/// The variable that names a PEM file with certificates to trust as well.
+pub const CERT_FILE: &str = "SSL_CERT_FILE";
+
+impl UreqHttp {
+    /// With the file `SSL_CERT_FILE` names, if it names one.
+    pub fn from_env() -> Self {
+        Self::trusting(
+            std::env::var_os(CERT_FILE)
+                .filter(|file| !file.is_empty())
+                .map(PathBuf::from),
+        )
+    }
+
+    /// Trusts the certificates in this PEM file in addition to the built-in
+    /// roots, never instead of them.
+    pub fn trusting(extra_certs: Option<PathBuf>) -> Self {
         UreqHttp {
-            agent: ureq::AgentBuilder::new()
-                .redirects(0)
-                .timeout_connect(Duration::from_secs(15))
-                .timeout_read(Duration::from_secs(60))
-                // The whole exchange, body included: a download that trickles
-                // in ends here instead of hanging.
-                .timeout(DOWNLOAD_DEADLINE)
-                .user_agent(concat!("w3d/", env!("CARGO_PKG_VERSION")))
-                .build(),
+            extra_certs,
+            ..UreqHttp::default()
         }
+    }
+
+    fn agent(&self) -> Result<&ureq::Agent, String> {
+        self.agent
+            .get_or_init(|| {
+                let mut builder = ureq::AgentBuilder::new()
+                    .redirects(0)
+                    .timeout_connect(Duration::from_secs(15))
+                    .timeout_read(Duration::from_secs(60))
+                    // The whole exchange, body included: a download that
+                    // trickles in ends here instead of hanging.
+                    .timeout(DOWNLOAD_DEADLINE)
+                    .user_agent(concat!("w3d/", env!("CARGO_PKG_VERSION")));
+                if let Some(file) = &self.extra_certs {
+                    builder = builder.tls_config(std::sync::Arc::new(tls_config(file)?));
+                }
+                Ok(builder.build())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
+/// The TLS settings of ureq with the certificates of `file` as well.
+fn tls_config(file: &std::path::Path) -> Result<rustls::ClientConfig, String> {
+    use rustls::version::{TLS12, TLS13};
+    let provider = rustls::crypto::ring::default_provider();
+    Ok(rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_protocol_versions(&[&TLS12, &TLS13])
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots_with(file)?)
+        .with_no_client_auth())
+}
+
+/// The built-in roots and the certificates in `file`. A file that is not
+/// readable, is damaged or gives no certificate is an error. In a file with
+/// many (the bundle of a system) one of a kind rustls does not know is passed
+/// over.
+fn roots_with(file: &std::path::Path) -> Result<rustls::RootCertStore, String> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    let useless = |why: String| {
+        format!(
+            "Die Datei {}, die {CERT_FILE} nennt, {why}. Berichtige {CERT_FILE} oder lösche die Variable.",
+            file.display()
+        )
+    };
+    let pem = std::fs::read(file).map_err(|e| useless(format!("ist nicht lesbar ({e})")))?;
+    let certs: Vec<CertificateDer> = CertificateDer::pem_slice_iter(&pem)
+        .collect::<Result<_, _>>()
+        .map_err(|e| useless(format!("ist beschädigt ({})", printable(&e.to_string()))))?;
+    let mut roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    match roots.add_parsable_certificates(certs) {
+        (0, _) => Err(useless("enthält kein brauchbares Zertifikat".into())),
+        _ => Ok(roots),
     }
 }
 
@@ -393,7 +461,7 @@ impl Http for UreqHttp {
             Method::Get => "GET",
             Method::Post => "POST",
         };
-        let mut call = self.agent.request(method, &request.url);
+        let mut call = self.agent()?.request(method, &request.url);
         if let Some(timeout) = request.timeout {
             call = call.timeout(timeout);
         }
@@ -414,6 +482,10 @@ impl Http for UreqHttp {
             location: response.header("location").map(str::to_string),
             body: Box::new(response.into_reader()),
         })
+    }
+
+    fn ready(&self) -> Result<(), String> {
+        self.agent().map(|_| ())
     }
 }
 
@@ -616,6 +688,25 @@ mod tests {
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert!(requests[0].starts_with("GET /start "), "{requests:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_built_in_roots_stay_beside_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = std::process::Command::new("openssl")
+            .current_dir(dir.path())
+            .args(["req", "-x509", "-newkey", "ec", "-pkeyopt"])
+            .args(["ec_paramgen_curve:prime256v1", "-nodes", "-days", "2"])
+            .args(["-subj", "/CN=Test", "-keyout", "key.pem", "-out", "ca.pem"])
+            .output()
+            .expect("the tests need openssl");
+        assert!(made.status.success());
+        let built_in = webpki_roots::TLS_SERVER_ROOTS;
+        assert!(built_in.len() > 50);
+        let roots = roots_with(&dir.path().join("ca.pem")).unwrap().roots;
+        assert_eq!(roots.len(), built_in.len() + 1);
+        assert!(built_in.iter().all(|root| roots.contains(root)));
     }
 
     /// A child of the program that keeps the pipe open does not hold up the

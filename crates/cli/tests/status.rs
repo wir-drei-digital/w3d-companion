@@ -319,3 +319,42 @@ fn cloud_icms_json_is_one_line_with_hints() {
     assert_eq!(json["icms"], serde_json::json!([]));
     assert_eq!(json["hints"][0]["code"], "cloud_icms");
 }
+
+/// `w3d` with an `SSL_CERT_FILE` that is not there.
+fn with_a_useless_cert_file(home: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_w3d"))
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("SSL_CERT_FILE", home.join("not-there.pem"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.code(), text)
+}
+
+#[test]
+fn a_useless_cert_file_stops_only_what_needs_the_network() {
+    let home = home();
+    let icm = home.path().join("icm");
+    std::fs::create_dir_all(&icm).unwrap();
+    std::fs::write(icm.join("icm.toml"), MANIFEST).unwrap();
+    for args in [
+        &["version"][..],
+        &["icm", "use", icm.to_str().unwrap()],
+        &["status"],
+        &["cloud", "status"],
+        &["whoami", "--offline"],
+    ] {
+        assert_eq!(
+            with_a_useless_cert_file(home.path(), args),
+            (Some(0), String::new()),
+            "{args:?}"
+        );
+    }
+    let connect = ["cloud", "connect", "--code", "https://cloud.example.com"];
+    let (code, error) = with_a_useless_cert_file(home.path(), &connect);
+    assert_eq!(code, Some(1));
+    assert!(error.contains("SSL_CERT_FILE"), "{error}");
+}
