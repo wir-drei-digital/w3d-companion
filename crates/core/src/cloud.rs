@@ -16,8 +16,10 @@
 //!   the person nor the ICMs, and the window says so.
 //!
 //! The access token lives only in memory, for the life of the process. Each
-//! renewal replaces the refresh token in the keychain.
+//! renewal replaces the refresh token in the keychain. Whatever reads, renews,
+//! stores or forgets that token holds the lock of `lock.rs` meanwhile.
 use crate::config::CloudRef;
+use crate::lock::{self, Held};
 use crate::loopback::{self, Outcome, Page};
 use crate::manifest::Hint;
 use crate::ports::{HttpRequest, HttpResponse, Secret};
@@ -33,6 +35,9 @@ pub const ACCOUNT: &str = "refresh-token";
 pub const CLIENT_NAME: &str = "w3d";
 /// What the Hub asks after `slow_down` when it names no number.
 pub const DEFAULT_SLOW_DOWN: u64 = 10;
+
+/// How long one exchange with the cloud under the lock may take.
+pub const RENEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A device code that waits for its confirmation. Only in memory.
 #[derive(Debug, Clone)]
@@ -379,8 +384,7 @@ impl App {
                     .ok_or_else(|| {
                         Error::failed("Die Cloud gab kein Token zum Erneuern zurück.")
                     })?;
-                self.store(&pending.origin, refresh)?;
-                self.remember(&pending.origin)?;
+                self.connect_with(&pending.origin, refresh)?;
                 Ok(Poll::Connected {
                     origin: pending.origin,
                     credential: tokens.as_ref().and_then(credential_of),
@@ -591,15 +595,31 @@ impl App {
             ));
         };
         let failed = |e: Error| (Page::Failed, e);
-        self.store(origin, &refresh).map_err(failed)?;
-        self.remember(origin).map_err(failed)?;
+        self.connect_with(origin, &refresh).map_err(failed)?;
         let access = Secret::new(access);
         self.keep_access(origin, &access);
         Ok(access)
     }
 
+    /// The lock for the token and the connection. Taken only here and by the
+    /// methods that call it; everything below them gets the `Held`.
+    fn token_lock(&self) -> Result<Held, Error> {
+        lock::acquire(
+            &crate::config::dir(self.env.as_ref()).join("cloud.lock"),
+            self.lock_wait,
+        )
+    }
+
+    /// Keeps a new connection: the token in the keychain, the address in the
+    /// config.
+    fn connect_with(&self, origin: &str, refresh_token: &str) -> Result<(), Error> {
+        let held = self.token_lock()?;
+        self.store(&held, origin, refresh_token)?;
+        self.remember(&held, origin)
+    }
+
     /// Remembers `origin` as the cloud of this machine.
-    fn remember(&self, origin: &str) -> Result<(), Error> {
+    fn remember(&self, _held: &Held, origin: &str) -> Result<(), Error> {
         let mut config = self.config();
         config.cloud = Some(CloudRef {
             origin: origin.to_string(),
@@ -674,17 +694,21 @@ impl App {
     /// config. The cloud is asked to end the device first; when it cannot be
     /// reached, this machine forgets it anyway and `note` says so.
     pub fn cloud_disconnect(&self) -> Result<Disconnected, Error> {
+        let held = self.token_lock()?;
         let config_origin = self.config().cloud.map(|c| c.origin);
         let mut done = Disconnected {
             signed_out: false,
             note: None,
         };
-        if let Some(stored) = self.stored()? {
+        if let Some(stored) = self.stored(&held)? {
             if Some(&stored.origin) == config_origin.as_ref() {
-                let answer = self.http.send(&HttpRequest::post_json(
-                    format!("{}/api/auth/sign_out", stored.origin),
-                    &serde_json::json!({ "refresh_token": stored.refresh_token }),
-                ));
+                let answer = self.http.send(
+                    &HttpRequest::post_json(
+                        format!("{}/api/auth/sign_out", stored.origin),
+                        &serde_json::json!({ "refresh_token": stored.refresh_token }),
+                    )
+                    .with_timeout(RENEW_TIMEOUT),
+                );
                 match answer {
                     Ok(r) if (200..300).contains(&r.status) => done.signed_out = true,
                     Ok(r) => {
@@ -701,12 +725,12 @@ impl App {
                 }
             }
         }
-        self.forget()?;
+        self.forget(&held)?;
         Ok(done)
     }
 
     /// Token, address and access token gone.
-    fn forget(&self) -> Result<(), Error> {
+    fn forget(&self, _held: &Held) -> Result<(), Error> {
         *self.access.lock().expect("access lock") = None;
         self.secrets
             .delete(SERVICE, ACCOUNT)
@@ -834,7 +858,7 @@ impl App {
         })
     }
 
-    fn stored(&self) -> Result<Option<Stored>, Error> {
+    fn stored(&self, _held: &Held) -> Result<Option<Stored>, Error> {
         let value = self
             .secrets
             .get(SERVICE, ACCOUNT)
@@ -842,7 +866,7 @@ impl App {
         Ok(value.and_then(|v| serde_json::from_str(v.expose()).ok()))
     }
 
-    fn store(&self, origin: &str, refresh_token: &str) -> Result<(), Error> {
+    fn store(&self, _held: &Held, origin: &str, refresh_token: &str) -> Result<(), Error> {
         let value = serde_json::to_string(&Stored {
             origin: origin.to_string(),
             refresh_token: refresh_token.to_string(),
@@ -855,9 +879,11 @@ impl App {
 
     /// Renews the tokens at `origin`, only with a token that `origin` issued.
     /// The Hub replaces the refresh token on each renewal, so the new one is
-    /// stored right away.
+    /// stored right away. Under the lock from the read to the store: a second
+    /// renewal waits and then reads the new token.
     fn refresh(&self, origin: &str) -> Result<Refresh, Error> {
-        let Some(stored) = self.stored()? else {
+        let held = self.token_lock()?;
+        let Some(stored) = self.stored(&held)? else {
             return Ok(Refresh::Refused);
         };
         *self.access.lock().expect("access lock") = None;
@@ -868,7 +894,8 @@ impl App {
         let request = HttpRequest::post_json(
             format!("{origin}/api/auth/refresh"),
             &serde_json::json!({ "refresh_token": stored.refresh_token }),
-        );
+        )
+        .with_timeout(RENEW_TIMEOUT);
         let response = match self.http.send(&request) {
             Ok(r) => r,
             Err(e) => return Ok(Refresh::Unreachable(e)),
@@ -883,13 +910,13 @@ impl App {
                         "Die Cloud gab beim Erneuern kein neues Token zurück.".into(),
                     ));
                 };
-                self.store(origin, new)?;
+                self.store(&held, origin, new)?;
                 Ok(Refresh::Tokens(tokens))
             }
             401 => {
                 let body = response.read_all().ok().and_then(json).unwrap_or_default();
                 if body.get("error").and_then(|e| e.as_str()) == Some("revoked") {
-                    self.forget()?;
+                    self.forget(&held)?;
                     return Ok(Refresh::Revoked);
                 }
                 Ok(Refresh::Refused)

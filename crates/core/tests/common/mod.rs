@@ -410,6 +410,96 @@ impl Secrets for FakeSecrets {
     }
 }
 
+/// The tokens of one laptop at the Hub.
+#[derive(Debug, Default)]
+pub struct Rotation {
+    /// The refresh token that counts now, and the one before it, which still
+    /// renews once more and then kills the answer given before.
+    pub current: String,
+    pub previous: Option<String>,
+    pub access: Vec<String>,
+    pub revoked: bool,
+    /// How often a renewal was asked for.
+    pub asked: usize,
+}
+
+/// A Hub whose refresh token rotates like the real one (`Hub.Auth.refresh`),
+/// within the grace of the previous token. Everything but the renewal goes to
+/// `rest`.
+#[derive(Clone)]
+pub struct RotatingHub {
+    pub origin: String,
+    pub state: Arc<Mutex<Rotation>>,
+    pub rest: FakeHttp,
+    /// How long the answer of the first renewal stays on its way.
+    pub first_answer_after: std::time::Duration,
+    /// The kind of token it hands out (`access_token`, `runner_token`).
+    pub kind: &'static str,
+}
+
+impl RotatingHub {
+    pub fn new(origin: &str, refresh_token: &str, rest: FakeHttp) -> Self {
+        RotatingHub {
+            origin: origin.into(),
+            state: Arc::new(Mutex::new(Rotation {
+                current: refresh_token.into(),
+                ..Rotation::default()
+            })),
+            rest,
+            first_answer_after: std::time::Duration::ZERO,
+            kind: "access_token",
+        }
+    }
+
+    pub fn asked(&self) -> usize {
+        self.state.lock().unwrap().asked
+    }
+
+    pub fn current(&self) -> String {
+        self.state.lock().unwrap().current.clone()
+    }
+
+    fn renew(&self, token: &str) -> (u16, String, bool) {
+        let mut state = self.state.lock().unwrap();
+        state.asked += 1;
+        let n = state.asked;
+        if state.revoked {
+            return (401, r#"{"error":"revoked"}"#.into(), false);
+        }
+        if token != state.current && Some(token) != state.previous.as_deref() {
+            return (401, r#"{"error":"refused"}"#.into(), false);
+        }
+        state.previous = Some(token.to_string());
+        state.current = format!("refresh-{n}");
+        let access = format!("access-{n}");
+        state.access.push(access.clone());
+        let body = format!(
+            r#"{{"{}":"{access}","refresh_token":"{}"}}"#,
+            self.kind, state.current
+        );
+        (200, body, n == 1)
+    }
+}
+
+impl Http for RotatingHub {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        if request.url != format!("{}/api/auth/refresh", self.origin) {
+            return self.rest.send(request);
+        }
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+        let (status, body, first) = self.renew(body["refresh_token"].as_str().unwrap());
+        if first {
+            std::thread::sleep(self.first_answer_after);
+        }
+        Ok(HttpResponse {
+            status,
+            location: None,
+            body: Box::new(std::io::Cursor::new(body.into_bytes())),
+        })
+    }
+}
+
 pub struct World {
     pub dir: tempfile::TempDir,
     pub env: FakeEnv,
@@ -452,6 +542,33 @@ impl World {
             Box::new(runner),
             Box::new(self.secrets.clone()),
         )
+    }
+
+    /// The app with another cloud (the rest as in `app`).
+    pub fn app_at(&self, http: impl Http + 'static) -> App {
+        App::new(
+            Box::new(self.env.clone()),
+            Box::new(http),
+            Box::new(self.runner.clone()),
+            Box::new(self.secrets.clone()),
+        )
+    }
+
+    /// As after a sign-in: the address in the config, the token in the keychain.
+    pub fn connect(&self, origin: &str, refresh_token: &str) {
+        use w3d_core::cloud::{ACCOUNT, SERVICE};
+        let dir = self.env.home.join("config/w3d");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("config.json"),
+            format!(r#"{{"cloud":{{"origin":"{origin}"}}}}"#),
+        )
+        .unwrap();
+        let stored = format!(r#"{{"origin":"{origin}","refresh_token":"{refresh_token}"}}"#);
+        self.secrets
+            .set(SERVICE, ACCOUNT, &Secret::new(stored))
+            .unwrap();
+        self.secrets.asked.store(0, Ordering::SeqCst);
     }
 
     /// The old ICM folder of the Mac.

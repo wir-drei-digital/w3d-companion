@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod frame;
 pub mod hub;
 pub mod install;
+pub mod lock;
 pub mod loopback;
 pub mod manifest;
 pub mod path;
@@ -69,6 +70,7 @@ pub struct App {
     probe_timeout: std::time::Duration,
     command_timeout: std::time::Duration,
     login_timeout: std::time::Duration,
+    lock_wait: std::time::Duration,
     /// The cancel switch of the sign-in in the browser running now. Also the
     /// lock that lets only one such sign-in run at a time.
     login_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
@@ -98,6 +100,7 @@ impl App {
             probe_timeout: status::PROBE_TIMEOUT,
             command_timeout: COMMAND_TIMEOUT,
             login_timeout: LOGIN_TIMEOUT,
+            lock_wait: lock::LOCK_WAIT,
             login_cancel: Default::default(),
             fetch_cancel: Default::default(),
             notes: Default::default(),
@@ -113,6 +116,13 @@ impl App {
     /// How long a sign-in in the browser may take (default 15 minutes).
     pub fn with_login_timeout(mut self, timeout: std::time::Duration) -> App {
         self.login_timeout = timeout;
+        self
+    }
+
+    /// How long a call waits while another one changes the sign-in at the
+    /// cloud (default `lock::LOCK_WAIT`, 45 s).
+    pub fn with_lock_wait(mut self, wait: std::time::Duration) -> App {
+        self.lock_wait = wait;
         self
     }
 
