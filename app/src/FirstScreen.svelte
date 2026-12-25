@@ -82,8 +82,8 @@
   <div class="way">
     <h2>Auf diesem Rechner</h2>
     <p class="quiet">
-      Wähle den Ordner, in dem dein ICM liegt. Die App erkennt ihn an der Datei icm.toml, direkt im
-      Ordner oder im Unterordner _system.
+      Wähle den Ordner, in dem dein ICM liegt. Nennt dein ICM Werkzeuge, zeigt dir die App, welche
+      installiert und angemeldet sind.
     </p>
     <div class="buttons">
       <button type="button" class="primary" onclick={chooseFolder}>Ordner auf diesem Rechner wählen</button>

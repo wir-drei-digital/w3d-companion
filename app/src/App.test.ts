@@ -7,6 +7,7 @@ import {
   everyState,
   FakeBackend,
   FETCH_FAILURES,
+  NO_MANIFEST,
   scenario,
   SIGN_IN_FAILURES,
   type Scenario,
@@ -104,10 +105,44 @@ describe('without an ICM', () => {
 
   it('a remembered ICM that is gone shows its sentence on the first screen', async () => {
     const s = scenario('first');
-    s.failures = { status: 'In /x liegt keine icm.toml, weder am Stamm noch unter _system/.' };
+    const gone =
+      'Den Ordner /x deines ICM gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>';
+    s.failures = { status: gone };
     start(s);
-    expect((await screen.findByRole('alert')).textContent).toContain('keine icm.toml');
+    expect((await screen.findByRole('alert')).textContent).toBe(gone);
     expect(screen.getByRole('button', { name: 'Ordner auf diesem Rechner wählen' })).toBeTruthy();
+    expect(screen.queryByText(NO_MANIFEST)).toBeNull();
+  });
+
+  it('a folder without icm.toml leads to the main screen with its name and a calm hint', async () => {
+    const s = scenario('first');
+    s.folder = { name: 'muster-bau', version: null, path: '/Users/anna/muster-bau', manifest: null };
+    s.tools = scenario('main').tools;
+    start(s);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Ordner auf diesem Rechner wählen' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'muster-bau' })).toBeTruthy();
+    expect(screen.getByText('/Users/anna/muster-bau')).toBeTruthy();
+    expect(screen.getByText(NO_MANIFEST)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('listitem')).toBeNull();
+    // Whoever picked the wrong folder picks another one from here.
+    expect(screen.getByRole('button', { name: 'Anderen Ordner wählen' })).toBeTruthy();
+  });
+
+  it('something that is no folder stays on the first screen with its sentence', async () => {
+    const s = scenario('first');
+    const refused = '/x/brief.md ist kein Ordner. Wähle den Ordner, in dem dein ICM liegt.';
+    s.failures = { choose_folder: refused };
+    start(s);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Ordner auf diesem Rechner wählen' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(refused);
+    expect(screen.getByRole('heading', { level: 1, name: 'Womit möchtest du arbeiten?' })).toBeTruthy();
+  });
+
+  it('the first screen does not ask for an icm.toml', async () => {
+    start(scenario('first'));
+    const text = (await screen.findByText(/Wähle den Ordner, in dem dein ICM liegt/)).textContent!;
+    expect(text).not.toContain('erkennt');
   });
 
   it('connects in the browser and offers «Holen» for each ICM of the cloud', async () => {
@@ -163,6 +198,16 @@ describe('fetching an ICM of the cloud', () => {
     expect(await screen.findByRole('heading', { level: 1, name: /Muster Bau/ })).toBeTruthy();
     expect(screen.getByText('/Users/anna/Dokumente/muster-bau')).toBeTruthy();
     expect(backend.calls.find((c) => c.name === 'cloud_fetch')!.args).toEqual(['icm_1']);
+  });
+
+  it('an ICM without icm.toml is fetched too and shows its name and a calm hint', async () => {
+    const s = connectedFirst();
+    s.fetchedWithoutManifest = true;
+    start(s);
+    await holen('Muster Bau');
+    expect(await screen.findByRole('heading', { level: 1, name: 'muster-bau' })).toBeTruthy();
+    expect(screen.getByText(NO_MANIFEST)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a closed dialog changes nothing', async () => {
