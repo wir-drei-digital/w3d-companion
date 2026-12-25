@@ -2,7 +2,7 @@
 //! the real home, network, keychain or CLIs of the person.
 use crate::ports::{
     printable, Browser, Command, Env, Http, HttpRequest, HttpResponse, LineSink, Method, Os,
-    Output, Runner, Secret, Secrets,
+    Output, Runner, Secrets,
 };
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -613,31 +613,41 @@ fn collect<R: Read + Send + 'static>(reader: R, stream: Option<Option<LineSink>>
     Collected { text, done }
 }
 
-/// The keychain of the system (macOS Keychain, Windows Credential Manager).
-pub struct KeyringSecrets;
+/// Where this system keeps the sign-in at the cloud: macOS and Windows in the
+/// keychain, Linux in a file only this user can read. None of them falls back
+/// to another one.
+pub fn system_secrets() -> Box<dyn Secrets> {
+    #[cfg(any(target_os = "macos", windows))]
+    return Box::new(crate::keychain::KeyringSecrets);
+    #[cfg(target_os = "linux")]
+    return Box::new(crate::sign_in_file::SignInFile::new(crate::config::dir(
+        &RealEnv,
+    )));
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    return Box::new(NoSecrets);
+}
 
-impl Secrets for KeyringSecrets {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
-        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
-        match entry.get_password() {
-            Ok(value) => Ok(Some(Secret::new(value))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+/// A system without a store: it says so instead of forgetting in silence.
+#[cfg(any(test, not(any(target_os = "macos", windows, target_os = "linux"))))]
+struct NoSecrets;
+
+#[cfg(any(test, not(any(target_os = "macos", windows, target_os = "linux"))))]
+impl NoSecrets {
+    fn none<T>() -> Result<T, String> {
+        Err("w3d kann auf diesem System keine Anmeldung speichern, darum lässt sich der Rechner nicht mit einer Cloud verbinden.".into())
     }
+}
 
-    fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
-        keyring::Entry::new(service, account)
-            .and_then(|entry| entry.set_password(value.expose()))
-            .map_err(|e| e.to_string())
+#[cfg(any(test, not(any(target_os = "macos", windows, target_os = "linux"))))]
+impl Secrets for NoSecrets {
+    fn get(&self, _: &str, _: &str) -> Result<Option<crate::Secret>, String> {
+        Self::none()
     }
-
-    fn delete(&self, service: &str, account: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+    fn set(&self, _: &str, _: &str, _: &crate::Secret) -> Result<(), String> {
+        Self::none()
+    }
+    fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+        Self::none()
     }
 }
 
@@ -645,6 +655,21 @@ impl Secrets for KeyringSecrets {
 mod tests {
     use super::*;
     use std::io::BufRead;
+
+    #[test]
+    fn a_system_without_a_store_says_so() {
+        let sentences = [
+            NoSecrets.get("s", "a").unwrap_err(),
+            NoSecrets
+                .set("s", "a", &crate::Secret::new("made-up"))
+                .unwrap_err(),
+            NoSecrets.delete("s", "a").unwrap_err(),
+        ];
+        for sentence in sentences {
+            assert!(sentence.contains("keine Anmeldung speichern"), "{sentence}");
+            assert!(!sentence.contains("made-up"), "{sentence}");
+        }
+    }
 
     /// The real client against a listener on this machine that answers 307:
     /// the redirect comes back as it is and is not followed.

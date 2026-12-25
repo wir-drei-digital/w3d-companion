@@ -368,3 +368,23 @@ fn the_folder_of_the_settings_is_only_for_this_user() {
         assert_eq!(mode & 0o777, 0o700);
     }
 }
+
+/// The store knows what is wrong with it; the cloud part adds no guess of its
+/// own, such as the keychain on a system without one.
+#[test]
+fn a_store_out_of_reach_speaks_for_itself() {
+    let world = World::new();
+    start(&world);
+    world.http.post(
+        &poll_url(),
+        reply(
+            200,
+            format!(r#"{{"runner_token":"rt","refresh_token":"{REFRESH}"}}"#),
+        ),
+    );
+    *world.secrets.broken.lock().unwrap() = true;
+    let app = world.app();
+    app.cloud_connect(HUB).unwrap();
+    assert_eq!(app.cloud_poll().unwrap_err().to_string(), STORE_LOCKED);
+    assert_eq!(app.cloud_status().unwrap(), CloudStatus::NotConnected);
+}

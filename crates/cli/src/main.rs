@@ -13,7 +13,7 @@ use w3d_core::hub::{self, Local};
 use w3d_core::install::{report_hints, Item, ItemResult, Report};
 use w3d_core::ports::printable;
 use w3d_core::real::{
-    ignore_interrupts, KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp,
+    ignore_interrupts, system_secrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp,
 };
 use w3d_core::status::Status;
 use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
@@ -177,7 +177,7 @@ fn main() -> ExitCode {
         Box::new(RealEnv),
         Box::new(UreqHttp::from_env()),
         Box::new(ProcessRunner),
-        Box::new(KeyringSecrets),
+        system_secrets(),
     )
     .with_browser(Box::new(SystemBrowser));
     // A clone from the cloud asks this very program for its token.

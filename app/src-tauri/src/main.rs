@@ -12,7 +12,7 @@ use w3d_app::commands::{
 use w3d_app::place;
 use w3d_core::cloud::{BrowserStart, CloudIcms, CloudStatus, DeviceStart, Disconnected, Poll};
 use w3d_core::ports::{Env, LineSink};
-use w3d_core::real::{KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp};
+use w3d_core::real::{system_secrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp};
 use w3d_core::status::{IcmInfo, Status};
 use w3d_core::App;
 
@@ -229,7 +229,7 @@ fn main() {
         Box::new(env),
         Box::new(UreqHttp::from_env()),
         Box::new(ProcessRunner),
-        Box::new(KeyringSecrets),
+        system_secrets(),
     )
     .with_browser(Box::new(SystemBrowser))
     .with_git_helper(git_helper);

@@ -235,11 +235,18 @@ pub trait Runner: Send + Sync {
     fn run(&self, command: &Command) -> Result<Output, String>;
 }
 
-/// The keychain of the system.
+/// The store of the system for the sign-in at the cloud (`real::system_secrets`):
+/// the keychain, or a file on Linux. Each error is a whole sentence for the
+/// person and never holds a secret.
 pub trait Secrets: Send + Sync {
     fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String>;
     fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String>;
     fn delete(&self, service: &str, account: &str) -> Result<(), String>;
+    /// Where the secret lies and who can read it, as a sentence for the person
+    /// after connecting. `None` where nobody has to know.
+    fn place(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

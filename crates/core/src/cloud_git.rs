@@ -117,7 +117,7 @@ pub(crate) enum Stop {
     ByCode,
     Unreachable,
     Busy,
-    /// The keychain or the lock file; `w3d cloud status` names the reason.
+    /// The store of the sign-in or the lock file; `w3d cloud status` names the reason.
     NoSignIn,
     /// `SSL_CERT_FILE` names a file of no use; `w3d cloud status` says why.
     CertFile,
@@ -239,7 +239,7 @@ impl App {
     /// The credential helper of git. For `get` and the git host of the cloud
     /// this machine is connected to now it renews the sign-in and answers the
     /// token. For any other server and any other action it says nothing and
-    /// asks neither the keychain nor the network.
+    /// asks neither the store nor the network.
     ///
     /// `written_for` is the cloud the helper line of the clone was written
     /// for. It only decides whether a clone whose cloud is gone gets a

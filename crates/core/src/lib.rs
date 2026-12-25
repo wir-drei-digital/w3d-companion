@@ -8,6 +8,8 @@ pub mod fetch;
 pub mod frame;
 pub mod hub;
 pub mod install;
+#[cfg(any(target_os = "macos", windows))]
+mod keychain;
 pub mod lock;
 pub mod loopback;
 pub mod manifest;
@@ -15,6 +17,9 @@ pub mod path;
 pub mod ports;
 pub mod real;
 pub mod release;
+// Also in the tests on a Mac, but never in the program there.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod sign_in_file;
 pub mod status;
 pub mod tools;
 pub mod whoami;
@@ -183,6 +188,12 @@ impl App {
             .lock()
             .map(|mut notes| std::mem::take(&mut *notes))
             .unwrap_or_default()
+    }
+
+    /// Where the sign-in at the cloud lies and who can read it, as a sentence
+    /// for the person after connecting; `None` on a system with a keychain.
+    pub fn sign_in_place(&self) -> Option<String> {
+        self.secrets.place()
     }
 
     /// Remembers the ICM in `folder` and makes it the current one.

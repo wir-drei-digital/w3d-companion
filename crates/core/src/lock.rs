@@ -1,7 +1,7 @@
 //! One change of the sign-in at the cloud at a time, across processes: the
 //! window, the terminal, and the helper git starts on each fetch and push.
 //! The Hub replaces the refresh token on each renewal, so two renewals at once
-//! could leave the dead one in the keychain. The lock is a file in the config
+//! could leave the dead one in the store. The lock is a file in the config
 //! folder that holds nothing; the system frees it when its process ends.
 use crate::Error;
 use std::fs::{File, OpenOptions, TryLockError};

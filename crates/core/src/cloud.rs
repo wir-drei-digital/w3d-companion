@@ -1,6 +1,7 @@
 //! The connection to the cloud (the Hub): sign-in in the browser or by device
-//! code, the refresh token in the keychain, the address in the config. The
-//! token only ever goes to the address that issued it.
+//! code, the refresh token in the store of the system (`ports::Secrets`: the
+//! keychain, on Linux a file), the address in the config. The token only ever
+//! goes to the address that issued it.
 //!
 //! Two ways in, with two credentials (`apps/hub/lib/hub/auth.ex`, `tokens_for`):
 //!
@@ -16,7 +17,7 @@
 //!   the person nor the ICMs, and the window says so.
 //!
 //! The access token lives only in memory, for the life of the process. Each
-//! renewal replaces the refresh token in the keychain. Whatever reads, renews,
+//! renewal replaces the stored refresh token. Whatever reads, renews,
 //! stores or forgets that token holds the lock of `lock.rs` meanwhile.
 use crate::config::CloudRef;
 use crate::lock::{self, Held};
@@ -201,7 +202,7 @@ pub const SIGN_IN_BUSY: &str =
 
 const REVOKED: &str = "Dieser Rechner ist nicht mehr verbunden. Jemand hat ihn in der Cloud getrennt. Verbinde ihn neu, wenn du ihn wieder brauchst.";
 
-/// The keychain entry: the token together with the address that issued it.
+/// The stored sign-in: the token together with the address that issued it.
 #[derive(Serialize, Deserialize)]
 struct Stored {
     origin: String,
@@ -476,7 +477,7 @@ impl App {
     }
 
     /// Waits for the callback of the started sign-in, redeems its code and
-    /// keeps the refresh token in the keychain. The listener closes as soon
+    /// stores the refresh token. The listener closes as soon
     /// as the valid callback came, or on the deadline or a cancel.
     pub fn cloud_browser_wait(&self) -> Result<CloudStatus, Error> {
         let attempt = {
@@ -546,7 +547,7 @@ impl App {
     }
 
     /// `POST /api/auth/device/redeem` with code and verifier in the JSON body.
-    /// On success the refresh token is in the keychain, the address in the
+    /// On success the refresh token is stored, the address in the
     /// config, and the access token comes back. No text names code, verifier
     /// or a token.
     fn redeem(
@@ -615,7 +616,7 @@ impl App {
         )
     }
 
-    /// Keeps a new connection: the token in the keychain, the address in the
+    /// Keeps a new connection: the token in the store, the address in the
     /// config.
     fn connect_with(&self, origin: &str, refresh_token: &str) -> Result<(), Error> {
         let held = self.token_lock()?;
@@ -703,7 +704,7 @@ impl App {
             .header("accept", "application/json")
     }
 
-    /// Forgets the connection: the token leaves the keychain, the address the
+    /// Forgets the connection: the token leaves the store, the address the
     /// config. The cloud is asked to end the device first; when it cannot be
     /// reached, this machine forgets it anyway and `note` says so.
     pub fn cloud_disconnect(&self) -> Result<Disconnected, Error> {
@@ -747,7 +748,7 @@ impl App {
         *self.access.lock().expect("access lock") = None;
         self.secrets
             .delete(SERVICE, ACCOUNT)
-            .map_err(|e| Error::failed(format!("Der Schlüsselbund ist nicht erreichbar: {e}")))?;
+            .map_err(Error::failed)?;
         let mut config = self.config();
         config.cloud = None;
         config.save(self.env.as_ref()).map_err(|e| {
@@ -872,10 +873,7 @@ impl App {
     }
 
     fn stored(&self, _held: &Held) -> Result<Option<Stored>, Error> {
-        let value = self
-            .secrets
-            .get(SERVICE, ACCOUNT)
-            .map_err(|e| Error::failed(format!("Der Schlüsselbund ist nicht erreichbar: {e}")))?;
+        let value = self.secrets.get(SERVICE, ACCOUNT).map_err(Error::failed)?;
         Ok(value.and_then(|v| serde_json::from_str(v.expose()).ok()))
     }
 
@@ -887,7 +885,7 @@ impl App {
         .expect("serializes");
         self.secrets
             .set(SERVICE, ACCOUNT, &Secret::new(value))
-            .map_err(|e| Error::failed(format!("Der Schlüsselbund ist nicht erreichbar: {e}")))
+            .map_err(Error::failed)
     }
 
     /// Renews the tokens at `origin`, only with a token that `origin` issued.

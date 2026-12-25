@@ -371,6 +371,9 @@ impl Runner for FnRunner {
     }
 }
 
+/// What a store says that nobody can write to: its own sentence.
+pub const STORE_LOCKED: &str = "Der Speicher der Tests ist verschlossen.";
+
 type Store = HashMap<(String, String), String>;
 
 #[derive(Clone, Default)]
@@ -399,7 +402,7 @@ impl Secrets for FakeSecrets {
     fn set(&self, service: &str, account: &str, value: &Secret) -> Result<(), String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         if *self.broken.lock().unwrap() {
-            return Err("keychain locked".into());
+            return Err(STORE_LOCKED.into());
         }
         self.store
             .lock()
