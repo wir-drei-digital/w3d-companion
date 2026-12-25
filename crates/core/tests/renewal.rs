@@ -134,3 +134,80 @@ fn a_revoked_renewal_forgets_the_connection_without_locking_twice() {
     assert!(world.secrets.value(SERVICE, ACCOUNT).is_none());
     assert_eq!(app.cloud_status().unwrap(), CloudStatus::NotConnected);
 }
+
+#[test]
+fn an_answer_lost_on_the_way_is_asked_for_once_more() {
+    for lost in [Lost::Connection, Lost::Body] {
+        let world = World::new();
+        world.connect(HUB, "refresh-0");
+        let mut hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
+        hub.lost = vec![lost];
+        let status = status_of(&world, &hub);
+        assert!(
+            matches!(status, CloudStatus::Connected { .. })
+                || matches!(status, CloudStatus::Unreachable { .. }),
+            "{status:?}"
+        );
+        assert_eq!(hub.asked(), 2, "{lost:?}");
+        let stored = world.secrets.value(SERVICE, ACCOUNT).unwrap();
+        assert!(
+            stored.contains(&format!("\"{}\"", hub.current())),
+            "{lost:?}: in the keychain: {stored}, at the Hub: {}",
+            hub.current()
+        );
+        // And the next renewal works with it.
+        status_of(&world, &hub);
+        assert_eq!(hub.asked(), 3);
+        assert_eq!(hub.state.lock().unwrap().access.len(), 3);
+    }
+}
+
+#[test]
+fn after_two_lost_answers_it_gives_up_and_keeps_what_it_has() {
+    let world = World::new();
+    world.connect(HUB, "refresh-0");
+    let mut hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
+    hub.lost = vec![Lost::Connection, Lost::Body];
+    assert!(matches!(
+        status_of(&world, &hub),
+        CloudStatus::Unreachable { .. }
+    ));
+    assert_eq!(hub.asked(), 2);
+    let stored = world.secrets.value(SERVICE, ACCOUNT).unwrap();
+    assert!(stored.contains("\"refresh-0\""), "{stored}");
+}
+
+#[test]
+fn a_whole_answer_is_never_asked_for_twice() {
+    let url = format!("{HUB}/api/auth/refresh");
+    for (status, body) in [
+        (401, r#"{"error":"refused"}"#),
+        (401, r#"{"error":"revoked"}"#),
+        (401, ""),
+        (429, "busy"),
+        (500, ""),
+        (503, "busy"),
+        (200, "not json"),
+        (200, r#"{"access_token":"at"}"#),
+    ] {
+        let world = World::new();
+        world.connect(HUB, "refresh-0");
+        world.http.post(&url, reply(status, body));
+        world.app().cloud_status().unwrap();
+        assert_eq!(world.http.count(&url), 1, "{status} {body}");
+    }
+}
+
+/// Both tries end within the time others wait for the lock, and well within
+/// the minute the Hub still takes the token before.
+#[test]
+fn both_tries_fit_into_the_wait_for_the_lock() {
+    let world = World::new();
+    world.connect(HUB, "refresh-0");
+    world.app().cloud_status().unwrap();
+    let sent = world.http.sent();
+    assert_eq!(sent.len(), 2);
+    let all: Duration = sent.iter().map(|s| s.timeout.unwrap()).sum();
+    assert_eq!(all, Duration::from_secs(40));
+    assert!(all < w3d_core::lock::LOCK_WAIT);
+}

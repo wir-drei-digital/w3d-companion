@@ -36,8 +36,10 @@ pub const CLIENT_NAME: &str = "w3d";
 /// What the Hub asks after `slow_down` when it names no number.
 pub const DEFAULT_SLOW_DOWN: u64 = 10;
 
-/// How long one exchange with the cloud under the lock may take.
-pub const RENEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one exchange with the cloud under the lock may take. A renewal
+/// tries twice at most: both fit into the minute the Hub still takes the token
+/// before, and into the wait of others for the lock (`lock::LOCK_WAIT`).
+pub const RENEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A device code that waits for its confirmation. Only in memory.
 #[derive(Debug, Clone)]
@@ -889,6 +891,10 @@ impl App {
     /// The Hub replaces the refresh token on each renewal, so the new one is
     /// stored right away. Under the lock from the read to the store: a second
     /// renewal waits and then reads the new token.
+    ///
+    /// When no whole answer arrives, it asks once more at once: the Hub may
+    /// have replaced the token already, and takes the one before it only for a
+    /// minute. A whole answer, whatever it says, is never asked for twice.
     pub(crate) fn refresh(&self, origin: &str) -> Result<Refresh, Error> {
         let held = self.token_lock()?;
         let Some(stored) = self.stored(&held)? else {
@@ -904,13 +910,17 @@ impl App {
             &serde_json::json!({ "refresh_token": stored.refresh_token }),
         )
         .with_timeout(RENEW_TIMEOUT);
-        let response = match self.http.send(&request) {
-            Ok(r) => r,
+        let whole_answer = || {
+            let response = self.http.send(&request)?;
+            Ok((response.status, response.read_all()?))
+        };
+        let (status, body) = match whole_answer().or_else(|_: String| whole_answer()) {
+            Ok(answer) => answer,
             Err(e) => return Ok(Refresh::Unreachable(e)),
         };
-        match response.status {
+        match status {
             200 => {
-                let tokens = response.read_all().ok().and_then(json).unwrap_or_default();
+                let tokens = json(body).unwrap_or_default();
                 // The Hub replaces the token on each renewal: an answer without
                 // a new one leaves this machine without a usable token.
                 let Some(new) = tokens.get("refresh_token").and_then(|t| t.as_str()) else {
@@ -922,7 +932,7 @@ impl App {
                 Ok(Refresh::Tokens(tokens))
             }
             401 => {
-                let body = response.read_all().ok().and_then(json).unwrap_or_default();
+                let body = json(body).unwrap_or_default();
                 if body.get("error").and_then(|e| e.as_str()) == Some("revoked") {
                     self.forget(&held)?;
                     return Ok(Refresh::Revoked);

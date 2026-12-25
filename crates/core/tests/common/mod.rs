@@ -426,6 +426,15 @@ pub struct Rotation {
     pub asked: usize,
 }
 
+/// How an answer gets lost after the Hub renewed.
+#[derive(Debug, Clone, Copy)]
+pub enum Lost {
+    /// No answer at all.
+    Connection,
+    /// The body breaks off after some bytes.
+    Body,
+}
+
 /// A Hub whose refresh token rotates like the real one (`Hub.Auth.refresh`),
 /// within the grace of the previous token. Everything but the renewal goes to
 /// `rest`.
@@ -436,6 +445,8 @@ pub struct RotatingHub {
     pub rest: FakeHttp,
     /// How long the answer of the first renewal stays on its way.
     pub first_answer_after: std::time::Duration,
+    /// The answers of the first renewals that never arrive whole.
+    pub lost: Vec<Lost>,
     /// The kind of token it hands out (`access_token`, `runner_token`).
     pub kind: &'static str,
 }
@@ -450,6 +461,7 @@ impl RotatingHub {
             })),
             rest,
             first_answer_after: std::time::Duration::ZERO,
+            lost: Vec::new(),
             kind: "access_token",
         }
     }
@@ -462,15 +474,15 @@ impl RotatingHub {
         self.state.lock().unwrap().current.clone()
     }
 
-    fn renew(&self, token: &str) -> (u16, String, bool) {
+    fn renew(&self, token: &str) -> (u16, String, usize) {
         let mut state = self.state.lock().unwrap();
         state.asked += 1;
         let n = state.asked;
         if state.revoked {
-            return (401, r#"{"error":"revoked"}"#.into(), false);
+            return (401, r#"{"error":"revoked"}"#.into(), n);
         }
         if token != state.current && Some(token) != state.previous.as_deref() {
-            return (401, r#"{"error":"refused"}"#.into(), false);
+            return (401, r#"{"error":"refused"}"#.into(), n);
         }
         state.previous = Some(token.to_string());
         state.current = format!("refresh-{n}");
@@ -480,7 +492,7 @@ impl RotatingHub {
             r#"{{"{}":"{access}","refresh_token":"{}"}}"#,
             self.kind, state.current
         );
-        (200, body, n == 1)
+        (200, body, n)
     }
 }
 
@@ -491,14 +503,23 @@ impl Http for RotatingHub {
         }
         let body: serde_json::Value =
             serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
-        let (status, body, first) = self.renew(body["refresh_token"].as_str().unwrap());
-        if first {
+        let (status, body, n) = self.renew(body["refresh_token"].as_str().unwrap());
+        if n == 1 {
             std::thread::sleep(self.first_answer_after);
         }
+        let body: Box<dyn Read + Send> = match self.lost.get(n - 1) {
+            Some(Lost::Connection) => return Err("connection reset".into()),
+            Some(Lost::Body) => Box::new(BrokenReader {
+                data: body.into_bytes(),
+                pos: 0,
+                after: 20,
+            }),
+            None => Box::new(std::io::Cursor::new(body.into_bytes())),
+        };
         Ok(HttpResponse {
             status,
             location: None,
-            body: Box::new(std::io::Cursor::new(body.into_bytes())),
+            body,
         })
     }
 }
