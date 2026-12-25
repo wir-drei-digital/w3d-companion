@@ -53,10 +53,13 @@ fn sh_quoted(text: &str) -> String {
 /// one, empty, drops every helper of the system for this host, so none ever
 /// stores the token; the second one names `program`; the third one the user, so
 /// a `credential.username` the person set for all servers does not count here.
-/// `None` when `program` is no existing file with an absolute path of plain
-/// text.
-pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 3]> {
-    let key = format!("credential.https://{}", git_host(origin)?);
+/// The last one keeps git from following a redirect of this host: git does so
+/// before the sign-in, and the helper of the person would then sign in at
+/// whatever server it leads to. `None` when `program` is no existing file with
+/// an absolute path of plain text.
+pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 4]> {
+    let host = git_host(origin)?;
+    let key = format!("credential.https://{host}");
     if !program.is_absolute() || !program.is_file() {
         return None;
     }
@@ -77,6 +80,7 @@ pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[St
         format!("{key}.helper="),
         format!("{key}.helper={line}"),
         format!("{key}.username={USER}"),
+        format!("http.https://{host}.followRedirects=false"),
     ])
 }
 
@@ -305,7 +309,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(r"Anna Muster\w3d.exe");
         std::fs::write(&program, "fake").unwrap();
-        let [reset, line, _] =
+        let [reset, line, ..] =
             clone_settings(Os::Windows, &program, "https://cloud.example.com").unwrap();
         assert_eq!(reset, "credential.https://git.cloud.example.com.helper=");
         assert!(!line.contains('\\'), "{line}");

@@ -534,6 +534,8 @@ fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
             format!("credential.https://git.cloud.example.com.helper=!{quoted} cloud git-credential --cloud '{HUB}'"),
             "-c".into(),
             "credential.https://git.cloud.example.com.username=w3d".into(),
+            "-c".into(),
+            "http.https://git.cloud.example.com.followRedirects=false".into(),
             "--".into(),
             OWN.into(),
             folder.display().to_string()
@@ -649,6 +651,8 @@ fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
             "error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503\nfatal: expected 'packfile'\n".into(),
             "ausgelastet",
         ),
+        (status(302), "andere Adresse"),
+        (status(307), "andere Adresse"),
         (status(502), "nicht erreichbar"),
         (
             format!("{access}Could not resolve host: git.cloud.example.com\n"),

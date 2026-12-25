@@ -230,6 +230,12 @@ fn own_failure(stderr: &str, name: &str, origin: &str, host: &str) -> String {
             "Die Cloud ist gerade ausgelastet. Warte einen Moment und hol «{name}» dann noch einmal."
         );
     }
+    // git follows no redirect of this host (`cloud_git::clone_settings`).
+    if has(&["returned error: 30"]) {
+        return format!(
+            "{host} verweist git an eine andere Adresse. Dorthin geht w3d nicht, weil deine Anmeldung nur für die Cloud gilt. Melde das der Person, die eure Cloud verwaltet, und hol «{name}» später noch einmal."
+        );
+    }
     if has(&["unable to access", "rpc failed", "early eof", "hung up"]) {
         return format!(
             "{host} ist gerade nicht erreichbar. Prüf deine Verbindung zum Netz und hol «{name}» dann noch einmal."
@@ -482,7 +488,7 @@ impl App {
 
     /// The settings of a clone from the cloud at `origin`, or the sentence that
     /// the program for them is not there.
-    fn helper_settings(&self, origin: &str, name: &str) -> Result<[String; 3], Error> {
+    fn helper_settings(&self, origin: &str, name: &str) -> Result<[String; 4], Error> {
         let program = self.git_helper.as_deref();
         program
             .and_then(|p| cloud_git::clone_settings(self.env.os(), p, origin))

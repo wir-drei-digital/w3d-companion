@@ -26,6 +26,9 @@ pub enum Access {
     None,
     /// Answers this status to everything, before it looks at the token.
     Fails(u16),
+    /// Sends everyone to the same path at this server, before it looks at the
+    /// token.
+    Redirects(&'static str),
 }
 
 pub struct Cloud {
@@ -244,6 +247,10 @@ impl Backend {
         let access = *self.access.lock().unwrap();
         if let Access::Fails(status) = access {
             return answer(stream, &format!("{status} X"), "", b"");
+        }
+        if let Access::Redirects(to) = access {
+            let there = format!("Location: {to}{}\r\n", head.first[1]);
+            return answer(stream, "302 Found", &there, b"");
         }
         if !self.signed_in(head) {
             let realm = "WWW-Authenticate: Basic realm=\"w3d\"\r\n";

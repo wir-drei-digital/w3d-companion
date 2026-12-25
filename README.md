@@ -166,6 +166,8 @@ git config:
 	helper =
 	helper = !'/path/to/w3d' cloud git-credential --cloud 'https://cloud.example.com'
 	username = w3d
+[http "https://git.cloud.example.com"]
+	followRedirects = false
 [user]
 	email = <account>@git.cloud.example.com
 	name = <your name>
@@ -176,6 +178,9 @@ git config:
   machine and gives git a token that holds for 15 minutes. The token stands in no file and no argument.
 - For any other host, name or port the helper says nothing. What git asks it to store it ignores.
   The `username` is the same for everyone and keeps a `credential.username` of yours out of it.
+- `followRedirects = false` keeps git at this host: git follows a redirect before it signs in, so your
+  own credential helper would sign you in at whatever server the redirect names, and a clone or push
+  would go there.
 - The cloud takes only commits with the address of your account. When it does not name that address,
   the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now. A
   name or address that a git template of yours put there stays; with another address `w3d` says that

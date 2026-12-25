@@ -169,6 +169,26 @@ impl Setup {
             .ok(&self.repo, &["log", "-1", "--format=%s|%ae|%ce", "main"])
     }
 
+    /// The person allows git to follow every redirect, of every server.
+    fn follow_all_redirects(&self) {
+        let mut global = std::fs::read_to_string(self.git.global_config()).unwrap();
+        global.push_str("[http]\n\tfollowRedirects = true\n");
+        std::fs::write(self.git.global_config(), global).unwrap();
+    }
+
+    /// git wanted to reach the git host of the cloud and nothing else, and told
+    /// the helper of the person nothing.
+    fn assert_only_the_cloud_was_asked(&self) {
+        let asked_for = self.cloud.asked_for.lock().unwrap().clone();
+        let own = format!("CONNECT {GIT_HOST}:443 HTTP/1.1");
+        assert!(!asked_for.is_empty());
+        assert!(asked_for.iter().all(|a| *a == own), "{asked_for:?}");
+        assert!(
+            !self.git.home.join("store.said").exists(),
+            "the helper of the person was told something"
+        );
+    }
+
     /// No token the Hub ever gave out, raw or as git sends it, in any file of
     /// the clone and of the home, or in anything git printed.
     fn assert_no_token_anywhere(&self) {
@@ -237,13 +257,7 @@ fn clone_commit_push_and_pull_work_with_the_token_and_nothing_keeps_it() {
     let kept = std::fs::read_to_string(&setup.keychain.0).unwrap();
     assert!(kept.contains(&format!("\"{}\"", setup.cloud.hub.current())));
 
-    let asked_for = setup.cloud.asked_for.lock().unwrap().clone();
-    let own = format!("CONNECT {GIT_HOST}:443 HTTP/1.1");
-    assert!(asked_for.iter().all(|a| *a == own), "{asked_for:?}");
-    assert!(
-        !setup.git.home.join("store.said").exists(),
-        "the helper of the person was told something"
-    );
+    setup.assert_only_the_cloud_was_asked();
     setup.assert_no_token_anywhere();
 }
 
@@ -331,6 +345,63 @@ fn a_fetch_that_fails_says_why_and_leaves_nothing_behind() {
     assert!(error.contains("neueste Version"), "{error}");
     assert!(!setup.clone.exists());
     assert!(!setup.git.home.join("store.said").exists());
+}
+
+/// Where a redirect of the git host may lead: another host, and the same one on
+/// another port.
+const ELSEWHERE: [&str; 2] = [
+    "https://git.example.com",
+    "https://git.cloud.example.com:8443",
+];
+
+#[test]
+fn a_clone_follows_no_redirect_of_the_git_host() {
+    let setup = setup();
+    // Once with what git does by itself, once with what the person allowed.
+    for all_allowed in [false, true] {
+        if all_allowed {
+            setup.follow_all_redirects();
+        }
+        for to in ELSEWHERE {
+            setup.cloud.allow(Access::Redirects(to));
+            let error = setup.fetch().unwrap_err();
+            assert!(error.contains("andere Adresse"), "{to}: {error}");
+            assert!(error.contains("«Müller & Söhne»"), "{error}");
+            assert!(!setup.clone.exists());
+        }
+    }
+    setup.assert_only_the_cloud_was_asked();
+    // Nobody asked for a sign-in, so git sent no token either.
+    assert!(setup.cloud.signed_in.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_push_from_the_clone_follows_no_redirect_of_the_git_host() {
+    let setup = setup();
+    setup.fetch().unwrap();
+    setup.change("brief.md");
+    let given = setup.cloud.tokens().len();
+    for all_allowed in [false, true] {
+        if all_allowed {
+            setup.follow_all_redirects();
+        }
+        for to in ELSEWHERE {
+            setup.cloud.allow(Access::Redirects(to));
+            let out = setup.git.run(&setup.clone, &["push"]);
+            assert!(!out.status.success(), "{to}");
+            let said = text(&out);
+            assert!(said.contains("returned error: 302"), "{to}: {said}");
+        }
+    }
+    setup.assert_only_the_cloud_was_asked();
+    assert_eq!(setup.cloud.tokens().len(), given, "no token for it");
+    assert!(setup.head_on_the_server().starts_with("Anfang|"));
+
+    // The change is still there and goes to the cloud once it answers itself.
+    setup.cloud.allow(Access::Write);
+    setup.git.ok(&setup.clone, &["push", "-q"]);
+    assert!(setup.head_on_the_server().starts_with("Etwas Neues|"));
+    setup.assert_no_token_anywhere();
 }
 
 #[test]
