@@ -447,13 +447,16 @@ fn cloud_fetch_without_a_cloud_fails_and_creates_nothing() {
 #[test]
 fn cloud_icms_json_is_one_line_with_hints() {
     let home = home();
-    let out = w3d(home.path(), &["cloud", "icms", "--json"]);
-    assert_eq!(out.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text.lines().count(), 1);
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(json["icms"], serde_json::json!([]));
-    assert_eq!(json["hints"][0]["code"], "cloud_icms");
+    // `icms` is the old name of the command.
+    for name in ["workspaces", "icms"] {
+        let out = w3d(home.path(), &["cloud", name, "--json"]);
+        assert_eq!(out.status.code(), Some(0), "{name}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(text.lines().count(), 1);
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["icms"], serde_json::json!([]));
+        assert_eq!(json["hints"][0]["code"], "cloud_icms");
+    }
 }
 
 /// `w3d` with an `SSL_CERT_FILE` that is not there.

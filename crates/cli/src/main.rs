@@ -119,7 +119,8 @@ enum CloudCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Die ICMs der Cloud, mit der Adresse ihres git.
+    /// Die Workspaces der Cloud, mit der Adresse ihres git.
+    #[command(name = "workspaces", alias = "icms")]
     Icms {
         #[arg(long)]
         json: bool,
@@ -128,7 +129,8 @@ enum CloudCmd {
     /// Liegt er in deiner Cloud, genügt die Verbindung dieses Rechners. Bei einem anderen
     /// git-Server zählt deine eigene Anmeldung dort (Schlüsselbund, SSH, Browser).
     Fetch {
-        /// Name oder ID des ICM, wie `w3d cloud icms` es nennt.
+        /// Name oder ID des Workspace, wie `w3d cloud workspaces` ihn nennt.
+        #[arg(value_name = "WORKSPACE")]
         icm: String,
         /// Der Ordner für den Workspace. Er darf nicht bestehen oder muss leer sein.
         folder: PathBuf,
@@ -641,6 +643,44 @@ fn auth_text(auth: &AuthState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The help of a command and of everything below it, hidden ones too.
+    fn helps(command: &mut clap::Command, out: &mut Vec<String>) {
+        out.push(command.render_long_help().to_string());
+        for below in command.get_subcommands_mut() {
+            helps(below, out);
+        }
+    }
+
+    #[test]
+    fn no_help_says_icm_to_a_person() {
+        let mut all = Vec::new();
+        helps(&mut Cli::command(), &mut all);
+        assert!(all.iter().any(|help| help.contains("Workspace")));
+        for help in all {
+            assert!(!help.contains("ICM"), "{help}");
+        }
+    }
+
+    #[test]
+    fn cloud_icms_is_a_hidden_second_name_of_cloud_workspaces() {
+        for name in ["workspaces", "icms"] {
+            let cli = Cli::try_parse_from(["w3d", "cloud", name, "--json"]);
+            assert!(
+                matches!(
+                    cli.map(|cli| cli.command),
+                    Ok(Cmd::Cloud {
+                        command: CloudCmd::Icms { json: true }
+                    })
+                ),
+                "{name}"
+            );
+        }
+        let mut all = Vec::new();
+        helps(&mut Cli::command(), &mut all);
+        assert!(all.iter().any(|help| help.contains("workspaces")));
+        assert!(all.iter().all(|help| !help.contains("icms")));
+    }
 
     #[test]
     fn a_fetch_without_a_manifest_says_so_beside_the_json() {

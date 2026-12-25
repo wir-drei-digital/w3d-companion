@@ -296,7 +296,7 @@ fn in_a_sandbox_the_local_commands_answer_with_their_sentence_and_write_nothing(
     let pod = Pod::with(&stub);
     let sign_in = "In einer Sandbox meldest du dich nicht an. Der Pod weist sich selbst aus.\n";
     let fixed = "In einer Sandbox stehen die Werkzeuge fest. Sie kommen mit dem Image.\n";
-    let cases: [(&[&str], &str); 9] = [
+    let cases: [(&[&str], &str); 10] = [
         (&["cloud", "connect", "https://cloud.example.com"], sign_in),
         (
             &["cloud", "connect", "--code", "https://cloud.example.com"],
@@ -308,6 +308,7 @@ fn in_a_sandbox_the_local_commands_answer_with_their_sentence_and_write_nothing(
         (&["update", "twentycrm"], fixed),
         (&["login", "twentycrm"], fixed),
         (&["logout", "twentycrm"], fixed),
+        (&["cloud", "workspaces"], sign_in),
         (&["cloud", "icms"], sign_in),
     ];
     for (args, sentence) in cases {
