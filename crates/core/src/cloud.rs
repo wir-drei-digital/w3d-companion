@@ -241,7 +241,7 @@ fn json(body: Vec<u8>) -> Option<serde_json::Value> {
 }
 
 /// The answer to a refresh.
-enum Refresh {
+pub(crate) enum Refresh {
     Tokens(serde_json::Value),
     Refused,
     /// The device or its person ended; token and address are forgotten.
@@ -881,7 +881,7 @@ impl App {
     /// The Hub replaces the refresh token on each renewal, so the new one is
     /// stored right away. Under the lock from the read to the store: a second
     /// renewal waits and then reads the new token.
-    fn refresh(&self, origin: &str) -> Result<Refresh, Error> {
+    pub(crate) fn refresh(&self, origin: &str) -> Result<Refresh, Error> {
         let held = self.token_lock()?;
         let Some(stored) = self.stored(&held)? else {
             return Ok(Refresh::Refused);

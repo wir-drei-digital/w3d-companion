@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// exchange with the cloud under the lock may take (`cloud::RENEW_TIMEOUT`).
 pub const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-pub(crate) const BUSY: &str = "Ein anderes Programm erneuert gerade die Anmeldung an der Cloud und ist noch nicht fertig. Versuche es in einer Minute noch einmal.";
+pub(crate) const BUSY: &str = "Ein anderes Programm erneuert gerade die Anmeldung an der Cloud, versuche es in einer Minute noch einmal.";
 
 /// The lock, held until dropped. What reads or changes the token takes it as
 /// an argument, so nothing does so without it and nothing locks twice.

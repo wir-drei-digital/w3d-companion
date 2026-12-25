@@ -3,7 +3,7 @@
 mod tools;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use w3d_core::auth::{clean_key, LoginNeeds};
@@ -12,7 +12,9 @@ use w3d_core::fetch::{FetchOptions, Target};
 use w3d_core::hub::{self, Local};
 use w3d_core::install::{report_hints, Item, ItemResult, Report};
 use w3d_core::ports::printable;
-use w3d_core::real::{KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp};
+use w3d_core::real::{
+    ignore_interrupts, KeyringSecrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp,
+};
 use w3d_core::status::Status;
 use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 
@@ -134,6 +136,14 @@ enum CloudCmd {
     },
     /// Vergisst die Verbindung.
     Disconnect,
+    /// Der Credential Helper, den git in einem geholten ICM selbst aufruft.
+    #[command(hide = true)]
+    GitCredential {
+        /// Die Cloud, für die diese Zeile im Klon steht.
+        #[arg(long)]
+        cloud: Option<String>,
+        action: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -394,6 +404,21 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
                 println!("{note}");
             }
             println!("Die Verbindung mit der Cloud ist vergessen.");
+        }
+        CloudCmd::GitCredential { cloud, action } => {
+            // The Hub replaces the sign-in on each renewal: once it answered,
+            // the answer has to reach the keychain, Ctrl-C at git or not.
+            ignore_interrupts();
+            let answer = app.git_credential(
+                action.as_deref().unwrap_or_default(),
+                cloud.as_deref(),
+                &mut std::io::stdin().lock(),
+            );
+            // A git that is gone meanwhile is no reason to fail.
+            let _ = std::io::stderr().write_all(answer.stderr.as_bytes());
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(answer.stdout.expose().as_bytes());
+            let _ = stdout.flush();
         }
     }
     Ok(())

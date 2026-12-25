@@ -345,6 +345,20 @@ impl Browser for SystemBrowser {
     }
 }
 
+/// From here on Ctrl-C and a closed terminal no longer end this process. For
+/// the credential helper: they reach it together with the git that started it.
+#[cfg(unix)]
+pub fn ignore_interrupts() {
+    // SAFETY: SIG_IGN runs no code of ours in a signal handler.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_IGN);
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn ignore_interrupts() {}
+
 /// How long one HTTP exchange may take in all, a download included.
 pub const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(10 * 60);
 
