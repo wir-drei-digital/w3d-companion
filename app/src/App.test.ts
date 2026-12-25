@@ -106,7 +106,7 @@ describe('without an ICM', () => {
   it('a remembered ICM that is gone shows its sentence on the first screen', async () => {
     const s = scenario('first');
     const gone =
-      'Den Ordner /x deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>';
+      'Den Ordner /x deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d workspace use <ordner>';
     s.failures = { status: gone };
     start(s);
     expect((await screen.findByRole('alert')).textContent).toBe(gone);

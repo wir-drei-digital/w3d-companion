@@ -32,6 +32,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Einen Workspace wählen.
+    #[command(name = "workspace", alias = "icm")]
     Icm {
         #[command(subcommand)]
         command: IcmCmd,
@@ -680,6 +681,42 @@ mod tests {
         helps(&mut Cli::command(), &mut all);
         assert!(all.iter().any(|help| help.contains("workspaces")));
         assert!(all.iter().all(|help| !help.contains("icms")));
+    }
+
+    #[test]
+    fn workspace_use_chooses_the_folder() {
+        let cli = Cli::try_parse_from(["w3d", "workspace", "use", "/x/muster-bau"]);
+        let Ok(Cmd::Icm {
+            command: IcmCmd::Use { folder },
+        }) = cli.map(|cli| cli.command)
+        else {
+            panic!("w3d workspace use is no command");
+        };
+        assert_eq!(folder, PathBuf::from("/x/muster-bau"));
+    }
+
+    #[test]
+    fn icm_is_a_hidden_second_name_of_workspace() {
+        let cli = Cli::try_parse_from(["w3d", "icm", "use", "/x/muster-bau"]);
+        assert!(matches!(
+            cli.map(|cli| cli.command),
+            Ok(Cmd::Icm {
+                command: IcmCmd::Use { folder }
+            }) if folder == Path::new("/x/muster-bau")
+        ));
+        let command = Cli::command();
+        let workspace = command.find_subcommand("workspace").unwrap();
+        assert_eq!(workspace.get_visible_aliases().count(), 0);
+        let mut all = Vec::new();
+        helps(&mut Cli::command(), &mut all);
+        let listed = |name: &str| {
+            all.iter()
+                .flat_map(|help| help.lines())
+                .any(|line| line.split_whitespace().next() == Some(name))
+        };
+        assert!(listed("workspace"));
+        assert!(!listed("icm"));
+        assert!(all.iter().all(|help| !help.contains("w3d icm")));
     }
 
     #[test]

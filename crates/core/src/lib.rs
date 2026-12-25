@@ -36,9 +36,9 @@ pub use status::{AuthState, InstallState, ToolStatus};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {
-    #[error("Es ist kein Workspace gewählt. Wähle einen mit: w3d icm use <ordner>")]
+    #[error("Es ist kein Workspace gewählt. Wähle einen mit: w3d workspace use <ordner>")]
     NoIcm,
-    #[error("Den Ordner {0} deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>")]
+    #[error("Den Ordner {0} deines Workspace gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d workspace use <ordner>")]
     FolderGone(PathBuf),
     /// A tool was named, but the ICM has no manifest and so no tools.
     #[error("{}", manifest::NO_MANIFEST)]

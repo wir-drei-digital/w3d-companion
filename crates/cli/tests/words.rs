@@ -39,9 +39,10 @@ fn comment(line: &str) -> bool {
 }
 
 /// Whether the word stands in the line, alone and not inside a name such as
-/// `ICM_AUTH`, or the old name of the command does.
+/// `ICM_AUTH`, or the old name of a command does.
 fn says_icm(line: &str) -> bool {
     line.contains("cloud icms")
+        || line.contains("w3d icm")
         || line
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|word| word == "ICM" || word == "ICMs")
@@ -84,6 +85,7 @@ fn the_search_tells_a_text_from_a_name() {
     assert!(says_icm("\"Das ICM.\""));
     assert!(says_icm("<h2>ICMs in deiner Cloud</h2>"));
     assert!(says_icm("alter ICM-Ordner"));
+    assert!(says_icm("Wähle einen mit: w3d icm use <ordner>"));
     assert!(!says_icm("pub const ICM_AUTH: &str = \"icm.toml\";"));
     assert!(comment("    /// An ICM."));
     assert!(!comment("    \"Der Workspace\""));

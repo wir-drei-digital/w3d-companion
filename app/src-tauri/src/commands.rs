@@ -285,7 +285,7 @@ auth = { type = "none" }
         let world = World::new();
         let error = status(&world.app()).unwrap_err();
         assert_eq!(error.code, "no_icm");
-        assert!(error.message.contains("w3d icm use"));
+        assert!(error.message.contains("w3d workspace use"));
     }
 
     #[test]

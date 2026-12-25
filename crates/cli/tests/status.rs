@@ -43,7 +43,7 @@ fn status_without_an_icm_says_how_to_choose_one() {
     let out = w3d(home.path(), &["status"]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("w3d icm use"), "{err}");
+    assert!(err.contains("w3d workspace use"), "{err}");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn icm_use_then_status_json_is_one_line() {
     std::fs::create_dir_all(icm.join("_system")).unwrap();
     std::fs::write(icm.join("_system/icm.toml"), MANIFEST).unwrap();
 
-    let out = w3d(home.path(), &["icm", "use", icm.to_str().unwrap()]);
+    let out = w3d(home.path(), &["workspace", "use", icm.to_str().unwrap()]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -97,6 +97,28 @@ fn icm_use_then_status_json_is_one_line() {
     );
 }
 
+#[test]
+fn the_old_name_icm_use_does_the_same() {
+    let home = home();
+    let mut answers = Vec::new();
+    for name in ["workspace", "icm"] {
+        let folder = home.path().join(name).join("muster-bau");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("icm.toml"), MANIFEST).unwrap();
+        let path = std::fs::canonicalize(&folder).unwrap();
+        let path = path.to_str().unwrap();
+        let (code, stdout, stderr) = said(home.path(), &[name, "use", folder.to_str().unwrap()]);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{name}");
+        assert!(stdout.contains(path), "{name}: {stdout}");
+        answers.push(stdout.replace(path, "…"));
+        // The folder is chosen now, also over the one before.
+        let (_, status, _) = said(home.path(), &["status", "--json"]);
+        let json: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(json["icm"]["path"], path, "{name}");
+    }
+    assert_eq!(answers[0], answers[1]);
+}
+
 /// The one sentence for an ICM without `icm.toml`.
 const NO_MANIFEST: &str = "Dieser Workspace nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
 
@@ -112,7 +134,7 @@ fn chosen_without_manifest(home: &Path) -> String {
     let icm = home.join("muster-bau");
     std::fs::create_dir_all(&icm).unwrap();
     let path = std::fs::canonicalize(&icm).unwrap().display().to_string();
-    let (code, stdout, stderr) = said(home, &["icm", "use", icm.to_str().unwrap()]);
+    let (code, stdout, stderr) = said(home, &["workspace", "use", icm.to_str().unwrap()]);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     assert_eq!(
         stdout,
@@ -184,7 +206,7 @@ fn a_file_or_a_folder_that_is_gone_is_no_icm_without_tools() {
     let home = home();
     let file = home.path().join("brief.md");
     std::fs::write(&file, "x").unwrap();
-    let (code, _, stderr) = said(home.path(), &["icm", "use", file.to_str().unwrap()]);
+    let (code, _, stderr) = said(home.path(), &["workspace", "use", file.to_str().unwrap()]);
     assert_eq!(code, Some(1));
     assert!(stderr.contains("kein Ordner"), "{stderr}");
 
@@ -200,7 +222,7 @@ fn a_file_or_a_folder_that_is_gone_is_no_icm_without_tools() {
         let (code, stdout, stderr) = said(home.path(), args);
         assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}");
         assert!(stderr.contains(&path), "{stderr}");
-        assert!(stderr.contains("w3d icm use"), "{stderr}");
+        assert!(stderr.contains("w3d workspace use"), "{stderr}");
         assert!(!stderr.contains(NO_MANIFEST), "{stderr}");
     }
 }
@@ -209,7 +231,7 @@ fn a_file_or_a_folder_that_is_gone_is_no_icm_without_tools() {
 fn install_without_a_tool_gives_the_error_of_the_icm() {
     let home = home();
     // No ICM is chosen, then one whose manifest breaks later.
-    for (sentence, chosen) in [("w3d icm use", false), ("kein gültiges TOML", true)] {
+    for (sentence, chosen) in [("w3d workspace use", false), ("kein gültiges TOML", true)] {
         if chosen {
             let path = chosen_without_manifest(home.path());
             std::fs::write(Path::new(&path).join("icm.toml"), "schema = ").unwrap();
@@ -228,7 +250,10 @@ fn control_characters_in_the_path_of_the_icm_never_reach_the_terminal() {
     let home = home();
     let icm = home.path().join("Muster\u{1b}[2J Bau\r");
     std::fs::create_dir_all(&icm).unwrap();
-    for args in [&["icm", "use", icm.to_str().unwrap()][..], &["status"]] {
+    for args in [
+        &["workspace", "use", icm.to_str().unwrap()][..],
+        &["status"],
+    ] {
         let (code, stdout, stderr) = said(home.path(), args);
         assert_eq!((code, stderr.as_str()), (Some(0), ""), "{args:?}");
         assert!(stdout.contains("/Muster Bau"), "{stdout:?}");
@@ -244,7 +269,7 @@ fn chosen(home: &Path) {
     std::fs::create_dir_all(&icm).unwrap();
     std::fs::write(icm.join("icm.toml"), MANIFEST).unwrap();
     assert_eq!(
-        w3d(home, &["icm", "use", icm.to_str().unwrap()])
+        w3d(home, &["workspace", "use", icm.to_str().unwrap()])
             .status
             .code(),
         Some(0)
@@ -372,7 +397,7 @@ fn install_all_exits_one_when_a_tool_fails() {
     )
     .unwrap();
     assert_eq!(
-        w3d(home.path(), &["icm", "use", icm.to_str().unwrap()])
+        w3d(home.path(), &["workspace", "use", icm.to_str().unwrap()])
             .status
             .code(),
         Some(0)
@@ -404,7 +429,7 @@ fn control_characters_from_the_manifest_never_reach_the_terminal() {
     )
     .unwrap();
     assert_eq!(
-        w3d(home.path(), &["icm", "use", icm.to_str().unwrap()])
+        w3d(home.path(), &["workspace", "use", icm.to_str().unwrap()])
             .status
             .code(),
         Some(0)
@@ -481,7 +506,7 @@ fn a_useless_cert_file_stops_only_what_needs_the_network() {
     std::fs::write(icm.join("icm.toml"), MANIFEST).unwrap();
     for args in [
         &["version"][..],
-        &["icm", "use", icm.to_str().unwrap()],
+        &["workspace", "use", icm.to_str().unwrap()],
         &["status"],
         &["cloud", "status"],
         &["whoami", "--offline"],

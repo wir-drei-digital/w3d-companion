@@ -170,7 +170,7 @@ export class FakeBackend implements Backend {
     this.record('status');
     this.fail('status');
     if (!this.scenario.icm) {
-      throw err('Es ist kein Workspace gewählt. Wähle einen mit: w3d icm use <ordner>', 'no_icm');
+      throw err('Es ist kein Workspace gewählt. Wähle einen mit: w3d workspace use <ordner>', 'no_icm');
     }
     // Like the core: without a manifest there are no tools, and one hint.
     const bare = this.scenario.icm.manifest === null;

@@ -332,7 +332,7 @@ fn in_a_sandbox_status_and_icm_use_still_work() {
         "schema = 1\n[icm]\nname = \"Muster\"\nversion = \"1.0.0\"\n",
     )
     .unwrap();
-    let out = pod.w3d(&["icm", "use", icm.to_str().unwrap()]);
+    let out = pod.w3d(&["workspace", "use", icm.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let out = pod.w3d(&["status"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));

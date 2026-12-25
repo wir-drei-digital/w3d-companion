@@ -82,7 +82,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 
 | Command | What |
 |---|---|
-| `w3d icm use <folder>` | remembers the workspace in this folder; without an [`icm.toml`](#the-manifest) it has no tools |
+| `w3d workspace use <folder>` | remembers the workspace in this folder; without an [`icm.toml`](#the-manifest) it has no tools |
 | `w3d status [--json]` | workspace, cloud and per tool: installed, version, target, update, sign-in, hints |
 | `w3d install <tool>` or `--all` `[--pinned]` | fetches the release, checks the checksum, puts the program into `~/.icm/bin`, runs `configure` |
 | `w3d update <tool>` or `--all` | the same to the target version, never down |
@@ -134,14 +134,14 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
   access file is exit 3, never a fall-back to the sign-in of a device.
 - In a sandbox the local commands do not hold: `cloud …` as well as `install`, `update`, `login` and
   `logout` answer with a sentence and exit 1, write nothing and never ask for the stored sign-in. `status`,
-  `icm use` and `whoami` hold everywhere.
+  `workspace use` and `whoami` hold everywhere.
 - On a device `mail`, `contacts`, `message` and `trigger` are refused for now.
 
 `whoami` has a local part that needs no network and a cloud part. In a sandbox the local part is
 the access file and the workspace whose folder holds the current folder (searched upward for `icm.toml`
 or `_system/icm.toml`, the only mark there, so a workspace without a manifest is not found); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
 agent account and the harness. On a device the local part is the name of the machine and the workspace
-chosen with `icm use`; the connection names the kind (`app` signed in in the browser, `runner`
+chosen with `workspace use`; the connection names the kind (`app` signed in in the browser, `runner`
 connected by code, `none` without sign-in) and the person. A cloud that cannot be reached is one
 line and exit 0; `--offline` asks nothing over the network. With `--json` one line:
 

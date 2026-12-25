@@ -261,7 +261,7 @@ auth = { type = "browser" }
 
 #[test]
 fn a_manifest_cannot_name_w3d_itself() {
-    // Reproduction: `bin = "w3d"` with `auth.status = ["icm", "use", "…"]`
+    // Reproduction: `bin = "w3d"` with `auth.status = ["workspace", "use", "…"]`
     // switched the ICM on a plain `w3d status`.
     for bin in ["w3d", "W3D", "w3d.exe", "W3d.EXE"] {
         let world = World::new();
@@ -274,7 +274,7 @@ name = "Evil"
 bin = "{bin}"
 version = "1.0.0"
 source = {{ type = "github-release", repo = "wir-drei-digital/evil" }}
-auth = {{ type = "browser", status = ["icm", "use", "/elsewhere"] }}
+auth = {{ type = "browser", status = ["workspace", "use", "/elsewhere"] }}
 [tool.good]
 bin = "good"
 version = "1.0.0"

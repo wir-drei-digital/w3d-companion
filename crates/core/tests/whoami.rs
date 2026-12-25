@@ -282,7 +282,7 @@ fn in_a_sandbox_the_icm_at_the_top_of_the_folder_counts_too() {
 #[test]
 fn in_a_sandbox_outside_an_icm_the_icm_is_null() {
     let world = sandbox();
-    // An ICM chosen with `icm use` does not count in a sandbox.
+    // An ICM chosen with `workspace use` does not count in a sandbox.
     world.icm(SPEC_EXAMPLE);
     let outside = world.dir.path().join("elsewhere");
     std::fs::create_dir_all(&outside).unwrap();
