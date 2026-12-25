@@ -90,16 +90,17 @@ fn the_help_does_not_list_it() {
     assert!(!help.contains("git-credential"), "{help}");
 }
 
-/// Ctrl-C at `git pull` reaches the helper too. It goes on, or a renewal the
-/// Hub already counted would never reach the keychain.
+/// Ctrl-C at `git pull` reaches the helper too, and so does a SIGTERM to the
+/// whole group. It goes on, or a renewal the Hub already counted would never
+/// reach the keychain.
 #[cfg(unix)]
 #[test]
-fn ctrl_c_does_not_stop_it_halfway() {
+fn what_stops_git_does_not_stop_it_halfway() {
     let home = tempfile::tempdir().unwrap();
     let child = start(home.path(), &["--cloud", CLOUD, "get"], false);
     // It waits for its input now.
     std::thread::sleep(std::time::Duration::from_secs(1));
-    for signal in ["-INT", "-HUP"] {
+    for signal in ["-INT", "-HUP", "-TERM"] {
         let sent = Command::new("/bin/kill")
             .args([signal, &child.id().to_string()])
             .status()
