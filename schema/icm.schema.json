@@ -12,7 +12,10 @@
       "required": ["name"],
       "properties": {
         "name": { "type": "string" },
-        "version": { "type": "string" }
+        "version": {
+          "type": "string",
+          "description": "The version of the ICM. Wins over the file VERSION at the root of the ICM; leave it out when the ICM has one."
+        }
       }
     },
     "tool": {

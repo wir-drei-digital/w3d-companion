@@ -7,7 +7,7 @@ use crate::ports::printable;
 use crate::Error;
 use semver::Version;
 use serde::Serialize;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
@@ -15,6 +15,14 @@ use toml::{Table, Value};
 pub const SCHEMA: i64 = 1;
 
 pub const FILE: &str = "icm.toml";
+
+/// The file with the version of the ICM, at its root.
+pub const VERSION_FILE: &str = "VERSION";
+
+/// The most characters a version from that file may have, and how much of the
+/// file is read to find it.
+const MAX_VERSION: usize = 64;
+const VERSION_PIECE: u64 = 1024;
 
 /// The one sentence for an ICM without a manifest: no error, also for the
 /// person who picked another folder than they meant.
@@ -262,6 +270,58 @@ fn there(path: PathBuf) -> Result<Option<PathBuf>, Error> {
 
 fn unreadable(path: &Path, e: std::io::Error) -> Error {
     Error::BadManifest(format!("{} ist nicht lesbar: {e}", path.display()))
+}
+
+/// What counts for the ICM in `folder`, whose manifest `find` found at `path`
+/// or not at all. When the manifest names no version, the file `VERSION` of
+/// the ICM does.
+pub fn read(folder: &Path, path: Option<&Path>) -> Result<Manifest, Error> {
+    let mut manifest = match path {
+        Some(path) => load(path)?,
+        None => Manifest::absent(folder),
+    };
+    if manifest.version.is_none() {
+        manifest.version = version_file(folder);
+    }
+    Ok(manifest)
+}
+
+/// The version in `<folder>/VERSION`: its first line, when that is a short
+/// plain word. Whatever else lies there means no version and is no error. The
+/// file may be a link, but not one that leads out of the ICM.
+fn version_file(folder: &Path) -> Option<String> {
+    let root = std::fs::canonicalize(folder).ok()?;
+    let path = std::fs::canonicalize(root.join(VERSION_FILE)).ok()?;
+    // Judged before it is opened: opening a named pipe or a device may hang.
+    if !path.starts_with(&root) || !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // And if something else took its place meanwhile, it still does not hang.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    let file = options.open(&path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut piece = Vec::new();
+    file.take(VERSION_PIECE).read_to_end(&mut piece).ok()?;
+    let line = match piece.iter().position(|&b| b == b'\n') {
+        Some(end) => &piece[..end],
+        // The line goes on after the piece: nobody knows what it says.
+        None if piece.len() as u64 == VERSION_PIECE => return None,
+        None => &piece[..],
+    };
+    let line = line.trim_ascii();
+    let plain = |b: &u8| b.is_ascii_alphanumeric() || b".-+_".contains(b);
+    if line.is_empty() || line.len() > MAX_VERSION || !line.iter().all(plain) {
+        return None;
+    }
+    String::from_utf8(line.to_vec()).ok()
 }
 
 pub fn load(path: &Path) -> Result<Manifest, Error> {

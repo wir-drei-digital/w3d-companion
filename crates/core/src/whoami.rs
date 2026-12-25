@@ -271,7 +271,7 @@ impl App {
 fn icm_around(dir: &Path) -> Option<Icm> {
     dir.ancestors().find_map(|folder| {
         let path = manifest::find(folder).ok()??;
-        let manifest = manifest::load(&path).ok()?;
+        let manifest = manifest::read(folder, Some(&path)).ok()?;
         Some(Icm {
             name: manifest.name,
             version: manifest.version,

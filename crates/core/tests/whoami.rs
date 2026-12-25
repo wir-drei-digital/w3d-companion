@@ -308,6 +308,19 @@ fn in_a_sandbox_a_folder_without_a_manifest_is_no_icm() {
     assert_eq!(found(&world), None);
 }
 
+#[test]
+fn in_a_sandbox_the_version_of_the_icm_may_come_from_its_file() {
+    let world = sandbox();
+    let icm = icm_folder(world.dir.path(), "_system/icm.toml");
+    std::fs::write(icm.join("VERSION"), "1.4.0\n").unwrap();
+    *world.env.cwd.lock().unwrap() = Some(icm.join("_system"));
+    let version = || as_json(&world.app().whoami(true))["icm"]["version"].clone();
+    assert_eq!(version(), json!("1.2.0"), "the one in the manifest wins");
+    let without = "schema = 1\n[icm]\nname = \"muster\"\n";
+    std::fs::write(icm.join("_system/icm.toml"), without).unwrap();
+    assert_eq!(version(), json!("1.4.0"));
+}
+
 // The device.
 
 #[test]
@@ -467,6 +480,12 @@ fn on_a_device_a_chosen_icm_without_a_manifest_counts_and_no_tools_are_told() {
     );
     assert!(!text.contains("Werkzeuge"), "{text}");
     assert_eq!(as_json(&who)["icm"]["version"], Value::Null);
+
+    std::fs::write(folder.join("VERSION"), "1.4.0\n").unwrap();
+    let who = world.app().whoami(true);
+    assert_eq!(as_json(&who)["icm"]["version"], json!("1.4.0"));
+    let text = whoami::text(&who);
+    assert!(text.contains("ICM: muster-bau 1.4.0 ("), "{text}");
 }
 
 #[test]

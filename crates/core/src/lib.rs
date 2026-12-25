@@ -284,10 +284,7 @@ impl App {
 /// The ICM in `folder`, which exists: with its manifest, or without tools.
 fn read_icm(folder: &Path) -> Result<(IcmInfo, Manifest), Error> {
     let path = manifest::find(folder)?;
-    let manifest = match &path {
-        Some(path) => manifest::load(path)?,
-        None => Manifest::absent(folder),
-    };
+    let manifest = manifest::read(folder, path.as_deref())?;
     let icm = IcmInfo {
         name: manifest.name.clone(),
         version: manifest.version.clone(),

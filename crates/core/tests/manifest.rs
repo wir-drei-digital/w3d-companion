@@ -518,3 +518,189 @@ fn the_muster_icm_has_each_kind_of_tool() {
     assert!(tools.iter().any(|t| matches!(t.auth, Auth::Key { .. })));
     assert!(tools.iter().any(|t| t.source == Source::Icm));
 }
+
+/// A manifest that names no version.
+const NO_VERSION: &str = "schema = 1\n[icm]\nname = \"Muster Bau\"\n";
+
+/// The version `w3d` shows for the ICM in `folder`, chosen here.
+fn version_of(world: &World, folder: &Path) -> Option<String> {
+    let chosen = world.app().use_icm(folder).unwrap().version;
+    let status = world.app().status().unwrap();
+    assert_eq!(status.icm.version, chosen);
+    // Whatever lies in VERSION, nobody hears a word about it.
+    let about = |hint: &manifest::Hint| hint.message.contains("VERSION");
+    assert!(!status.hints.iter().any(about));
+    chosen
+}
+
+/// The version from a file `VERSION` with these bytes.
+fn version_in(bytes: &[u8]) -> Option<String> {
+    let world = World::new();
+    let folder = world.dir.path().join("icm");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("VERSION"), bytes).unwrap();
+    version_of(&world, &folder)
+}
+
+#[test]
+fn the_version_comes_from_the_file_at_the_root_of_the_icm() {
+    for place in [Some("icm.toml"), Some("_system/icm.toml"), None] {
+        let world = World::new();
+        let folder = world.dir.path().join("icm");
+        std::fs::create_dir_all(folder.join("_system")).unwrap();
+        if let Some(place) = place {
+            std::fs::write(folder.join(place), NO_VERSION).unwrap();
+        }
+        // Never the one under _system.
+        std::fs::write(folder.join("_system/VERSION"), "9.9.9\n").unwrap();
+        assert_eq!(version_of(&world, &folder), None, "{place:?}");
+        std::fs::write(folder.join("VERSION"), "1.4.0\n").unwrap();
+        assert_eq!(
+            version_of(&world, &folder).as_deref(),
+            Some("1.4.0"),
+            "{place:?}"
+        );
+        // Read anew each time, as after a `git pull`.
+        std::fs::write(folder.join("VERSION"), "1.5.0\n").unwrap();
+        let status = world.app().status().unwrap();
+        assert_eq!(status.icm.version.as_deref(), Some("1.5.0"), "{place:?}");
+    }
+}
+
+#[test]
+fn a_version_in_the_manifest_wins() {
+    let world = World::new();
+    let folder = world.icm(SPEC_EXAMPLE);
+    std::fs::write(folder.join("VERSION"), "9.9.9\n").unwrap();
+    assert_eq!(version_of(&world, &folder).as_deref(), Some("1.2.0"));
+}
+
+#[test]
+fn the_first_line_counts_when_it_is_a_short_plain_word() {
+    let longest = "1".repeat(64);
+    for (text, version) in [
+        ("1.4.0", "1.4.0"),
+        ("1.4.0\r\nmore\r\n", "1.4.0"),
+        (" \t2026-12-25_b+7 \nsecond line", "2026-12-25_b+7"),
+        (longest.as_str(), longest.as_str()),
+    ] {
+        assert_eq!(version_in(text.as_bytes()).as_deref(), Some(version));
+    }
+    // What stands after the first line may be anything and of any length.
+    let mut long = b"1.4.0\n".to_vec();
+    long.extend([0xff; 5000]);
+    assert_eq!(version_in(&long).as_deref(), Some("1.4.0"));
+}
+
+#[test]
+fn anything_else_in_the_file_is_no_version() {
+    let too_long = "1".repeat(65);
+    let huge = "1".repeat(3_000_000);
+    // Trimmed, the piece that is read would pass for the whole line.
+    let goes_on = format!("1.4.0{}x\n", " ".repeat(2000));
+    let texts: [&[u8]; 12] = [
+        b"",
+        b"\n1.4.0\n",
+        b"  \r\n1.4.0\n",
+        b"1.4.0 beta\n",
+        b"\x1b[31m1.4.0\n",
+        b"1.4.0\r1.5.0\n",
+        b"1.4.0\0\n",
+        b"1.4.0\xff\n",
+        "1.4.0\u{e4}\n".as_bytes(),
+        too_long.as_bytes(),
+        huge.as_bytes(),
+        goes_on.as_bytes(),
+    ];
+    for text in texts {
+        let start = String::from_utf8_lossy(&text[..text.len().min(20)]);
+        assert_eq!(version_in(text), None, "{start:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_counts_only_inside_the_icm() {
+    use std::os::unix::fs::symlink;
+    let world = World::new();
+    let folder = world.dir.path().join("icm");
+    let outside = world.dir.path().join("outside");
+    // A folder whose name only starts like the one of the ICM is outside too.
+    let beside = world.dir.path().join("icm-2");
+    for dir in [&folder.join("docs"), &outside, &beside] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("v"), "1.4.0\n").unwrap();
+    }
+    symlink(&outside, folder.join("linked")).unwrap();
+    let link = folder.join("VERSION");
+    for (target, version) in [
+        (Path::new("docs/v"), Some("1.4.0")),
+        (&folder.join("docs/v"), Some("1.4.0")),
+        (Path::new("../outside/v"), None),
+        (&outside.join("v"), None),
+        (&beside.join("v"), None),
+        (Path::new("linked/v"), None),
+        (Path::new("nowhere"), None),
+        (Path::new("VERSION"), None),
+    ] {
+        symlink(target, &link).unwrap();
+        assert_eq!(
+            version_of(&world, &folder).as_deref(),
+            version,
+            "{target:?}"
+        );
+        std::fs::remove_file(&link).unwrap();
+    }
+    // The ICM itself may be chosen through a link.
+    std::fs::write(&link, "1.4.0\n").unwrap();
+    let alias = world.dir.path().join("alias");
+    symlink(&folder, &alias).unwrap();
+    assert_eq!(version_of(&world, &alias).as_deref(), Some("1.4.0"));
+}
+
+#[test]
+fn a_folder_named_version_is_no_version() {
+    let world = World::new();
+    let folder = world.dir.path().join("icm");
+    std::fs::create_dir_all(folder.join("VERSION")).unwrap();
+    assert_eq!(version_of(&world, &folder), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_version_nobody_may_read_is_no_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let folder = world.dir.path().join("icm");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("VERSION");
+    std::fs::write(&file, "1.4.0\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads everything, so there is nothing to see for it.
+    if std::fs::File::open(&file).is_err() {
+        assert_eq!(version_of(&world, &folder), None);
+    }
+}
+
+/// A plain open would wait for a writer for good, so it runs in a thread of its
+/// own with a limit.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_no_version_and_nothing_waits_for_it() {
+    let world = World::new();
+    let folder = world.dir.path().join("icm");
+    std::fs::create_dir(&folder).unwrap();
+    let pipe = folder.join("VERSION");
+    let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+    // SAFETY: `name` is a valid C string that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (done, wait) = std::sync::mpsc::channel();
+    let app = world.app();
+    std::thread::spawn(move || {
+        let _ = done.send(app.use_icm(&folder));
+    });
+    let icm = wait
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("it hangs at the pipe");
+    assert_eq!(icm.unwrap().version, None);
+}

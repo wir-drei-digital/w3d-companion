@@ -9,7 +9,11 @@ window say so in one sentence. `w3d install` and `w3d update` then have nothing 
 named tool they, `w3d login` and `w3d logout` end with exit 1 and start nothing. Only where nobody chose
 a folder, in a sandbox of the cloud, does `w3d whoami` look for the file to find the ICM.
 
-A file that is there but cannot be used is an error, never «no tools»: broken TOML, a newer `schema`, a
+Without `[icm] version`, or without a manifest, the version is the first line of the file `VERSION` at
+the root of the ICM (never `_system/VERSION`): up to 64 letters, digits, `.`, `-`, `+` or `_`. Anything
+else counts as no version.
+
+A manifest that is there but cannot be used is an error, never «no tools»: broken TOML, a newer `schema`, a
 folder of that name, a link that leads nowhere, or a file you may not read.
 
 The JSON schema lies in [`schema/icm.schema.json`](../schema/icm.schema.json). Editors and agents can
@@ -57,7 +61,7 @@ tool).
 |---|---|
 | `schema` | The version of this format. Today `1`. A newer number is refused with the sentence that the app is too old. Without it, `w3d` reads schema 1 and says so as a hint |
 | `[icm] name` | Shown at the top of the window and in `w3d status` |
-| `[icm] version` | The version of the ICM, shown next to its name |
+| `[icm] version` | The version of the ICM, shown next to its name. It wins over the file `VERSION`; leave it out when the ICM has one |
 | `[tool.<id>]` | One tool. The `<id>` is what `w3d install <id>` and `w3d login <id>` take |
 | `title` | Name in the list. Without it, the id |
 | `description` | One line under the name |
