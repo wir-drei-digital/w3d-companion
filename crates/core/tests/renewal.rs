@@ -137,7 +137,12 @@ fn a_revoked_renewal_forgets_the_connection_without_locking_twice() {
 
 #[test]
 fn an_answer_lost_on_the_way_is_asked_for_once_more() {
-    for lost in [Lost::Connection, Lost::Body] {
+    for lost in [
+        Lost::Connection,
+        Lost::Body,
+        Lost::Proxy(502),
+        Lost::Proxy(504),
+    ] {
         let world = World::new();
         world.connect(HUB, "refresh-0");
         let mut hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
@@ -164,21 +169,29 @@ fn an_answer_lost_on_the_way_is_asked_for_once_more() {
 
 #[test]
 fn after_two_lost_answers_it_gives_up_and_keeps_what_it_has() {
-    let world = World::new();
-    world.connect(HUB, "refresh-0");
-    let mut hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
-    hub.lost = vec![Lost::Connection, Lost::Body];
-    assert!(matches!(
-        status_of(&world, &hub),
-        CloudStatus::Unreachable { .. }
-    ));
-    assert_eq!(hub.asked(), 2);
-    let stored = world.secrets.value(SERVICE, ACCOUNT).unwrap();
-    assert!(stored.contains("\"refresh-0\""), "{stored}");
+    for lost in [
+        [Lost::Connection, Lost::Body],
+        [Lost::Proxy(502), Lost::Proxy(502)],
+        [Lost::Proxy(504), Lost::Connection],
+    ] {
+        let world = World::new();
+        world.connect(HUB, "refresh-0");
+        let mut hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
+        hub.lost = lost.to_vec();
+        let status = status_of(&world, &hub);
+        assert!(
+            matches!(status, CloudStatus::Unreachable { .. }),
+            "{lost:?}: {status:?}"
+        );
+        assert_eq!(hub.asked(), 2, "{lost:?}");
+        let stored = world.secrets.value(SERVICE, ACCOUNT).unwrap();
+        assert!(stored.contains("\"refresh-0\""), "{lost:?}: {stored}");
+    }
 }
 
+/// All but 502 and 504, which come from a proxy before the Hub.
 #[test]
-fn a_whole_answer_is_never_asked_for_twice() {
+fn a_whole_answer_of_the_hub_is_asked_for_once() {
     let url = format!("{HUB}/api/auth/refresh");
     for (status, body) in [
         (401, r#"{"error":"refused"}"#),

@@ -894,9 +894,10 @@ impl App {
     /// stored right away. Under the lock from the read to the store: a second
     /// renewal waits and then reads the new token.
     ///
-    /// When no whole answer arrives, it asks once more at once: the Hub may
-    /// have replaced the token already, and takes the one before it only for a
-    /// minute. A whole answer, whatever it says, is never asked for twice.
+    /// When no whole answer of the Hub arrives, it asks once more at once: the
+    /// Hub may have replaced the token already, and takes the one before it only
+    /// for a minute. A 502 or 504 counts as none: it comes from a proxy before
+    /// the Hub. Any other whole answer, whatever it says, is asked for once.
     pub(crate) fn refresh(&self, origin: &str) -> Result<Refresh, Error> {
         let held = self.token_lock()?;
         let Some(stored) = self.stored(&held)? else {
@@ -912,11 +913,15 @@ impl App {
             &serde_json::json!({ "refresh_token": stored.refresh_token }),
         )
         .with_timeout(RENEW_TIMEOUT);
-        let whole_answer = || {
+        let ask = || -> Result<(u16, Vec<u8>), String> {
             let response = self.http.send(&request)?;
             Ok((response.status, response.read_all()?))
         };
-        let (status, body) = match whole_answer().or_else(|_: String| whole_answer()) {
+        let answer = match ask() {
+            Err(_) | Ok((502 | 504, _)) => ask(),
+            whole => whole,
+        };
+        let (status, body) = match answer {
             Ok(answer) => answer,
             Err(e) => return Ok(Refresh::Unreachable(e)),
         };

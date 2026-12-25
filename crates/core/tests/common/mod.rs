@@ -437,6 +437,8 @@ pub enum Lost {
     Connection,
     /// The body breaks off after some bytes.
     Body,
+    /// A proxy before the Hub answers this status instead.
+    Proxy(u16),
 }
 
 /// A Hub whose refresh token rotates like the real one (`Hub.Auth.refresh`),
@@ -449,7 +451,7 @@ pub struct RotatingHub {
     pub rest: FakeHttp,
     /// How long the answer of the first renewal stays on its way.
     pub first_answer_after: std::time::Duration,
-    /// The answers of the first renewals that never arrive whole.
+    /// How the answers of the first renewals get lost.
     pub lost: Vec<Lost>,
     /// The kind of token it hands out (`access_token`, `runner_token`).
     pub kind: &'static str,
@@ -507,7 +509,7 @@ impl Http for RotatingHub {
         }
         let body: serde_json::Value =
             serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
-        let (status, body, n) = self.renew(body["refresh_token"].as_str().unwrap());
+        let (mut status, body, n) = self.renew(body["refresh_token"].as_str().unwrap());
         if n == 1 {
             std::thread::sleep(self.first_answer_after);
         }
@@ -518,6 +520,10 @@ impl Http for RotatingHub {
                 pos: 0,
                 after: 20,
             }),
+            Some(Lost::Proxy(instead)) => {
+                status = *instead;
+                Box::new(std::io::Cursor::new(b"<html>Bad Gateway</html>".to_vec()))
+            }
             None => Box::new(std::io::Cursor::new(body.into_bytes())),
         };
         Ok(HttpResponse {
