@@ -514,6 +514,8 @@ fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
             "credential.https://git.muster.wirdrei.cloud.helper=".into(),
             "-c".into(),
             format!("credential.https://git.muster.wirdrei.cloud.helper=!{quoted} cloud git-credential --cloud '{HUB}'"),
+            "-c".into(),
+            "credential.https://git.muster.wirdrei.cloud.username=w3d".into(),
             "--".into(),
             OWN.into(),
             folder.display().to_string()
@@ -652,6 +654,7 @@ fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
         assert!(error.contains("«Muster Bau»"), "{error}");
         // Not the sentence for foreign servers, and no line of git or a server.
         assert!(!error.contains("mit git an"), "{error}");
+        assert!(!error.contains("credential.username"), "{error}");
         assert!(!error.contains("fatal") && !error.contains("htm"), "{error}");
     }
 }

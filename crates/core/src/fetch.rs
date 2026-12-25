@@ -217,7 +217,7 @@ fn own_failure(stderr: &str, name: &str, origin: &str, host: &str) -> String {
         "could not read password",
     ]) {
         return format!(
-            "git hat für «{name}» von w3d keine Anmeldung bekommen. Prüf, ob w3d auf diesem Rechner die neueste Version ist und ob in deinen Einstellungen von git ein credential.username steht."
+            "git hat für «{name}» von w3d keine Anmeldung bekommen. Prüf, ob w3d auf diesem Rechner die neueste Version ist, und hol es dann noch einmal."
         );
     }
     if has(&["' not found", "returned error: 403", "returned error: 404"]) {
@@ -432,7 +432,7 @@ impl App {
 
     /// The settings of a clone from the cloud at `origin`, or the sentence that
     /// the program for them is not there.
-    fn helper_settings(&self, origin: &str, name: &str) -> Result<[String; 2], Error> {
+    fn helper_settings(&self, origin: &str, name: &str) -> Result<[String; 3], Error> {
         let program = self.git_helper.as_deref();
         program
             .and_then(|p| cloud_git::clone_settings(self.env.os(), p, origin))

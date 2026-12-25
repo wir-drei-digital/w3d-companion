@@ -49,12 +49,14 @@ fn sh_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// The two settings `git clone -c` writes into the config of the clone: the
-/// first one, empty, drops every helper of the system for this host, so none
-/// ever stores the token; the second one names `program`. `None` when `program`
-/// is no existing file with an absolute path of plain text.
-pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 2]> {
-    let key = format!("credential.https://{}.helper", git_host(origin)?);
+/// The settings `git clone -c` writes into the config of the clone: the first
+/// one, empty, drops every helper of the system for this host, so none ever
+/// stores the token; the second one names `program`; the third one the user, so
+/// a `credential.username` the person set for all servers does not count here.
+/// `None` when `program` is no existing file with an absolute path of plain
+/// text.
+pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 3]> {
+    let key = format!("credential.https://{}", git_host(origin)?);
     if !program.is_absolute() || !program.is_file() {
         return None;
     }
@@ -71,7 +73,11 @@ pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[St
         sh_quoted(&path),
         sh_quoted(origin)
     );
-    Some([format!("{key}="), format!("{key}={line}")])
+    Some([
+        format!("{key}.helper="),
+        format!("{key}.helper={line}"),
+        format!("{key}.username={USER}"),
+    ])
 }
 
 /// Who commits in a clone from the cloud at `origin`, from its `GET /api/me`:
@@ -185,15 +191,16 @@ struct Asked {
 
 /// Reads one description of git's credential protocol: `key=value` lines up to
 /// a blank line or the end. Keys this helper does not know are skipped. `None`
-/// when protocol or host is missing or named twice, when a user is named, or
-/// when the input breaks off, is too long or is no such list.
+/// when protocol or host is missing, when one of these or the user is named
+/// twice, when another user than ours is named, or when the input breaks off,
+/// is too long or is no such list.
 fn read_asked(input: &mut dyn Read) -> Option<Asked> {
     let mut bytes = Vec::new();
     input.take(MAX_INPUT + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_INPUT {
         return None;
     }
-    let (mut protocol, mut host) = (None, None);
+    let (mut protocol, mut host, mut user) = (None, None, None);
     for line in bytes.split(|&b| b == b'\n') {
         if line.is_empty() {
             break;
@@ -203,12 +210,15 @@ fn read_asked(input: &mut dyn Read) -> Option<Asked> {
         let slot = match key {
             b"protocol" => &mut protocol,
             b"host" => &mut host,
-            b"username" => return None,
+            b"username" => &mut user,
             _ => continue,
         };
         if slot.replace(value.to_vec()).is_some() {
             return None;
         }
+    }
+    if user.is_some_and(|u| u != USER.as_bytes()) {
+        return None;
     }
     Some(Asked {
         protocol: protocol?,
@@ -291,7 +301,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(r"Anna Muster\w3d.exe");
         std::fs::write(&program, "fake").unwrap();
-        let [reset, line] =
+        let [reset, line, _] =
             clone_settings(Os::Windows, &program, "https://cloud.example.com").unwrap();
         assert_eq!(reset, "credential.https://git.cloud.example.com.helper=");
         assert!(!line.contains('\\'), "{line}");

@@ -56,7 +56,7 @@ fn setup(says: &str) -> Setup {
     std::fs::write(
         git.global_config(),
         format!(
-            "[credential]\n\thelper = {}\n[url \"file://{}/\"]\n\tinsteadOf = https://git.cloud.example.com/\n",
+            "[credential]\n\thelper = {}\n\tusername = anna\n[url \"file://{}/\"]\n\tinsteadOf = https://git.cloud.example.com/\n",
             spy.display(),
             dir.join("server").display()
         ),
@@ -147,6 +147,9 @@ fn git_asks_the_helper_of_the_clone_and_no_helper_of_the_system() {
     let filled = setup.git.feed(&setup.clone, &["credential", "fill"], OWN);
     let filled = String::from_utf8(filled.stdout).unwrap();
     assert!(filled.contains("password=token-1"), "{filled}");
+    // The person set another name for every server; here it does not count.
+    assert!(noted(&setup.program, "read").contains("username=w3d\n"));
+    assert!(filled.contains("username=w3d\n"), "{filled}");
     assert_eq!(
         noted(&setup.program, "args"),
         format!("cloud git-credential --cloud {HUB} get\n")

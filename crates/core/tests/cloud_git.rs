@@ -169,7 +169,10 @@ fn for_any_other_server_the_helper_says_nothing_and_asks_nobody() {
         ask("http", GIT),
         ask("HTTPS", GIT),
         format!("protocol=https\nhost={GIT}\nusername=anna\n\n"),
-        format!("protocol=https\nhost={GIT}\nusername=w3d\n\n"),
+        format!("protocol=https\nhost={GIT}\nusername=\n\n"),
+        format!("protocol=https\nhost={GIT}\nusername=W3D\n\n"),
+        format!("protocol=https\nhost={GIT}\nusername=w3d\nusername=anna\n\n"),
+        format!("protocol=https\nhost={GIT}\nusername=w3d\nusername=w3d\n\n"),
     ] {
         assert!(silent(&get(&app, &input)), "{input}");
     }
@@ -186,13 +189,14 @@ fn what_git_adds_is_ignored_and_what_is_incomplete_gets_no_answer() {
     // With and without the closing blank line; what follows it is not read.
     for input in [
         full.clone(),
+        format!("{full}username=w3d\n\n"),
         format!("{full}\n"),
         format!("{full}\nhost=git.example.com\n"),
     ] {
         assert!(!silent(&get(&app, &input)), "{input}");
     }
     let asked = hub.asked();
-    assert_eq!(asked, 3);
+    assert_eq!(asked, 4);
     world.secrets.asked.store(0, Ordering::SeqCst);
     for input in [
         String::new(),
