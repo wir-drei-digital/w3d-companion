@@ -1,5 +1,5 @@
 //! `w3d cloud git-credential` as git calls it, with a temporary home. Only
-//! calls that end before the keychain: this program has the real one, so what
+//! calls that end before the store of the sign-in: this program has the real one, so what
 //! the helper answers when connected is tested in the core with fakes
 //! (`crates/core/tests/cloud_git.rs`).
 use std::io::Write;
@@ -92,7 +92,7 @@ fn the_help_does_not_list_it() {
 
 /// Ctrl-C at `git pull` reaches the helper too, and so does a SIGTERM to the
 /// whole group. It goes on, or a renewal the Hub already counted would never
-/// reach the keychain. SIGQUIT and SIGKILL still end it.
+/// reach the store. SIGQUIT and SIGKILL still end it.
 #[cfg(unix)]
 #[test]
 fn what_stops_git_does_not_stop_it_halfway() {

@@ -211,8 +211,9 @@ fn a_whole_answer_of_the_hub_is_asked_for_once() {
     }
 }
 
-/// Both tries end within the time others wait for the lock, and well within
-/// the minute the Hub still takes the token before.
+/// The limits of both tries together stay below the time others wait for the
+/// lock, and well below the minute the Hub still takes the token before. The
+/// lookup of the name has no limit in ureq and comes on top.
 #[test]
 fn both_tries_fit_into_the_wait_for_the_lock() {
     let world = World::new();

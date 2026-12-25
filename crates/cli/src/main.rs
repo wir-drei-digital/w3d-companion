@@ -155,13 +155,13 @@ enum IcmCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // The same line as `--version`: no file, no network, no keychain.
+    // The same line as `--version`: no file, no network, no sign-in.
     if let Cmd::Version = cli.command {
         print!("{}", Cli::command().render_version());
         return ExitCode::SUCCESS;
     }
     // In a sandbox the pod names itself and the tools come with the image:
-    // nothing is written and the keychain is never asked.
+    // nothing is written and the store of the sign-in is never asked.
     let local = match &cli.command {
         Cmd::Cloud { .. } => Some(Local::Cloud),
         Cmd::Install { .. } | Cmd::Update { .. } | Cmd::Login { .. } | Cmd::Logout { .. } => {
@@ -328,6 +328,7 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
             );
             let status = app.cloud_browser_wait()?;
             println!("{}", cloud_text(&status));
+            print_place(app);
         }
         CloudCmd::Connect {
             address,
@@ -346,6 +347,7 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
                     Poll::Connected { origin, .. } => {
                         println!("Verbunden mit {origin}.");
                         println!("{CODE_LIMIT}");
+                        print_place(app);
                         return Ok(());
                     }
                     Poll::Expired => {
@@ -416,7 +418,7 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
         }
         CloudCmd::GitCredential { cloud, action } => {
             // The Hub replaces the sign-in on each renewal: once it answered,
-            // the answer has to reach the keychain. So Ctrl-C, a closed
+            // the answer has to reach the store. So Ctrl-C, a closed
             // terminal and a SIGTERM do not end it; SIGQUIT and SIGKILL do.
             ignore_interrupts();
             let answer = app.git_credential(
@@ -432,6 +434,13 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// After connecting: where the sign-in lies, on a system without a keychain.
+fn print_place(app: &App) {
+    if let Some(place) = app.sign_in_place() {
+        println!("{}", printable(&place));
+    }
 }
 
 const CODE_LIMIT: &str = "Mit Code verbunden: So nennt die Cloud diesem Rechner weder dich noch die ICMs. Für die Liste der ICMs verbinde im Browser: w3d cloud connect <adresse>";

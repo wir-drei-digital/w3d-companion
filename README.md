@@ -23,7 +23,7 @@ it yourself. The companion works without a cloud.
 
 ```
 crates/core/   manifest, status, install, sign-in, cloud. No output, no window.
-               Every effect outside (HTTP, programs, keychain, home) goes through a trait.
+               Every effect outside (HTTP, programs, sign-in, home) goes through a trait.
 crates/cli/    the program w3d
 app/           the window: src/ (Svelte), src-tauri/ (Tauri commands over the core)
 schema/        icm.schema.json
@@ -102,12 +102,17 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 `--json` prints one line of JSON. Exit codes: `0` done, `1` refused or failed (reason on stderr),
 `2` wrong call, `3` the Hub cannot be reached or the access of the sandbox is missing or broken.
 The settings lie in `<config dir>/w3d/config.json` (on a Mac `~/Library/Application Support/w3d/`);
-the token of the cloud only in the keychain, never in a file. The access token of the cloud lives only
-in memory; the git of an ICM from the cloud gets one when it asks. An empty `cloud.lock` beside the
-settings lets only one program renew the sign-in at a time.
+the sign-in at the cloud (its refresh token) lies in the keychain on macOS and Windows and in a file on
+Linux. The access token of the cloud lives only in memory; the git of an ICM from the cloud gets one
+when it asks. An empty `cloud.lock` beside the settings lets only one program renew the sign-in at a
+time.
 
-On Linux this build has no lasting store for that token yet: the connection to the cloud ends with
-the command that made it, so for now fetching an ICM from the cloud works on macOS.
+On Linux the sign-in lies in `~/.config/w3d/sign-in.json` (or under `$XDG_CONFIG_HOME`), as plain text.
+The file has mode 0600 and its folder 0700, so no other user of the machine can read it. Root can, and so
+can every program that runs as you and whoever gets hold of a backup of your home. `w3d` refuses a file
+that is a link, belongs to someone else or is open to others, and a folder others may write in, and says
+what to do. `w3d cloud disconnect` deletes the file. There is no switch between file and keychain, and
+no fallback from one to the other.
 
 If your network or your cloud uses certificates of its own, name them in a PEM file with
 `SSL_CERT_FILE=/path/to/certs.pem`. `w3d` and the window trust them in addition to the built-in
@@ -125,7 +130,7 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
   Content from outside (mails, messages, names, instructions of triggers) comes framed as untrusted. A missing or broken
   access file is exit 3, never a fall-back to the sign-in of a device.
 - In a sandbox the local commands do not hold: `cloud …` as well as `install`, `update`, `login` and
-  `logout` answer with a sentence and exit 1, write nothing and never ask the keychain. `status`,
+  `logout` answer with a sentence and exit 1, write nothing and never ask for the stored sign-in. `status`,
   `icm use` and `whoami` hold everywhere.
 - On a device `mail`, `contacts`, `message` and `trigger` are refused for now.
 
@@ -152,8 +157,7 @@ over `https://` and with the remote after `--`. Where the ICM lies decides who s
 - **In the connected cloud.** The cloud at `https://cloud.example.com` serves its ICMs at
   `https://git.cloud.example.com/<icm>.git`. For exactly this host `w3d` hands git the app's own
   token, so there is no password to type, and plain `git pull` and `git push` work in the clone
-  afterwards. This needs a sign-in in the browser; a connection by code gets no token for git. For
-  now it works on macOS, not on Linux (see [Commands](#commands)).
+  afterwards. This needs a sign-in in the browser; a connection by code gets no token for git.
 - **On any other server** your own sign-in there counts (credential helper, SSH agent, browser prompt
   of the git host). `w3d` has no part in it and proxies nothing. From the window git runs with
   `GIT_TERMINAL_PROMPT=0`.
