@@ -1,8 +1,16 @@
 # The manifest `icm.toml`
 
 An ICM names its CLIs in one file, `icm.toml`. `w3d` and the window read it to show each tool with
-version, update and sign-in, and to install, update and sign in. The file is also the mark of an
-ICM: a folder with `icm.toml` at its root, or at `_system/icm.toml`, is an ICM.
+version, update and sign-in, and to install, update and sign in. It lies at the root of the ICM, or at
+`_system/icm.toml`; the one at the root counts first.
+
+The file is optional. An ICM without it has the name of its folder and no tools, and `w3d status` and the
+window say so in one sentence. `w3d install` and `w3d update` then have nothing to do (exit 0); with a
+named tool they, `w3d login` and `w3d logout` end with exit 1 and start nothing. Only where nobody chose
+a folder, in a sandbox of the cloud, does `w3d whoami` look for the file to find the ICM.
+
+A file that is there but cannot be used is an error, never «no tools»: broken TOML, a newer `schema`, a
+folder of that name, a link that leads nowhere, or a file you may not read.
 
 The JSON schema lies in [`schema/icm.schema.json`](../schema/icm.schema.json). Editors and agents can
 check a manifest against it; `w3d` itself reads more generously (see «Generous reading» below).

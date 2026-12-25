@@ -80,7 +80,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 
 | Command | What |
 |---|---|
-| `w3d icm use <folder>` | remembers the ICM in this folder (it needs an `icm.toml`) |
+| `w3d icm use <folder>` | remembers the ICM in this folder; without an [`icm.toml`](#the-manifest) it has no tools |
 | `w3d status [--json]` | ICM, cloud and per tool: installed, version, target, update, sign-in, hints |
 | `w3d install <tool>` or `--all` `[--pinned]` | fetches the release, checks the checksum, puts the program into `~/.icm/bin`, runs `configure` |
 | `w3d update <tool>` or `--all` | the same to the target version, never down |
@@ -136,7 +136,7 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
 
 `whoami` has a local part that needs no network and a cloud part. In a sandbox the local part is
 the access file and the ICM whose folder holds the current folder (searched upward for `icm.toml`
-or `_system/icm.toml`); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
+or `_system/icm.toml`, the only mark there, so an ICM without a manifest is not found); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
 agent account and the harness. On a device the local part is the name of the machine and the ICM
 chosen with `icm use`; the connection names the kind (`app` signed in in the browser, `runner`
 connected by code, `none` without sign-in) and the person. A cloud that cannot be reached is one
@@ -237,7 +237,10 @@ w3d trigger end <id>             # for good
 ## The manifest
 
 An ICM names its CLIs in `icm.toml` at its root or under `_system/`. How to write one:
-[`docs/manifest.md`](docs/manifest.md).
+[`docs/manifest.md`](docs/manifest.md). The file is optional: an ICM without it is chosen, fetched and
+shown like any other, under the name of its folder and without tools, and `w3d` says so in one
+sentence. It is read anew on each call, so a `git pull` that brings one is enough. A file that is there
+but broken is an error.
 
 A manifest is untrusted input, so it can only ask for what these rules allow
 ([details](docs/manifest.md#what-a-manifest-may-do-and-what-not)):
