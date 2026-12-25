@@ -27,6 +27,23 @@ impl Drop for Held {
     }
 }
 
+/// Opens the file of the lock, or makes it. A link is not followed, a named pipe
+/// is not waited for, and nothing but a regular file is a lock.
+fn open(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("Sie ist keine gewöhnliche Datei."));
+    }
+    Ok(file)
+}
+
 /// Takes the lock at `path`, waiting at most `wait` for whoever holds it.
 pub(crate) fn acquire(path: &Path, wait: Duration) -> Result<Held, Error> {
     let broken = |e: std::io::Error| {
@@ -39,12 +56,7 @@ pub(crate) fn acquire(path: &Path, wait: Duration) -> Result<Held, Error> {
         crate::config::check_dir(dir).map_err(Error::failed)?;
         crate::config::create_dir(dir).map_err(broken)?;
     }
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(broken)?;
+    let file = open(path).map_err(broken)?;
     let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
@@ -87,5 +99,48 @@ mod tests {
         let _held = acquire(&folder.join("cloud.lock"), Duration::ZERO).unwrap();
         let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_its_place_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cloud.lock");
+        let target = dir.path().join("target");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(acquire(&path, Duration::ZERO).is_err());
+        assert!(!target.exists(), "nothing made at the end of the link");
+        std::fs::write(&target, "x").unwrap();
+        assert!(acquire(&path, Duration::ZERO).is_err());
+    }
+
+    /// Without O_NONBLOCK the open would wait for a reader for good, so it runs
+    /// in a thread of its own with a limit.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_in_its_place_is_refused_at_once() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cloud.lock");
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a valid C string that lives through the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let refused = |path: &Path| {
+            let path = path.to_path_buf();
+            let (done, wait) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = done.send(acquire(&path, Duration::ZERO).is_err());
+            });
+            wait.recv_timeout(Duration::from_secs(10))
+                .expect("it hangs at the pipe")
+        };
+        assert!(refused(&path));
+        // With a reader at its other end the open succeeds, but it is no lock.
+        let _reader = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+            .unwrap();
+        assert!(refused(&path));
     }
 }
