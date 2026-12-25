@@ -94,7 +94,10 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 /// What speaks against the open file, if anything does.
 fn file_fault(meta: &Metadata, user: u32) -> Option<&'static str> {
-    if !meta.is_file() {
+    if meta.is_dir() {
+        // The one thing a disconnect does not delete.
+        Some("Sie ist ein Ordner, lösche ihn zuerst")
+    } else if !meta.is_file() {
         Some("Sie ist keine gewöhnliche Datei")
     } else if meta.uid() != user {
         Some("Sie gehört einem anderen Benutzer")
@@ -108,10 +111,11 @@ fn file_fault(meta: &Metadata, user: u32) -> Option<&'static str> {
 }
 
 /// What speaks against the folder of the file: whoever may write in it could
-/// put another file in its place.
+/// put another file in its place. It has to be this user's, as for a write: a
+/// renewal that reads the token has to be able to store the new one.
 fn folder_fault(meta: &Metadata, user: u32) -> Option<&'static str> {
-    if meta.uid() != user && meta.uid() != 0 {
-        Some("Ihr Ordner gehört einem anderen Benutzer")
+    if meta.uid() != user {
+        Some("Ihr Ordner gehört einem anderen Benutzer, übernimm ihn zuerst")
     } else if meta.mode() & 0o022 != 0 {
         Some("In ihrem Ordner dürfen andere Benutzer schreiben")
     } else {
@@ -124,10 +128,12 @@ impl Secrets for SignInFile {
     /// repaired: a file others could read may be known to them already.
     fn get(&self, service: &str, account: &str) -> Result<Option<Secret>, String> {
         let path = self.file(service, account)?;
-        // Never with what stands in the file.
+        // Never with what stands in the file. It leads to the disconnect, not
+        // just to a delete: that also says that the cloud still knows this
+        // machine.
         let refused = |why: &str| {
             format!(
-                "w3d liest die gespeicherte Anmeldung {} nicht: {why}. Lösche sie und verbinde diesen Rechner neu mit: w3d cloud connect <adresse>",
+                "w3d liest die gespeicherte Anmeldung {} nicht: {why}. Trenn diesen Rechner mit «w3d cloud disconnect» und verbinde ihn dann neu mit: w3d cloud connect <adresse>",
                 path.display()
             )
         };
@@ -258,14 +264,15 @@ mod tests {
     }
 
     /// The sentence of a refused read: it names the file and what to do, and
-    /// holds nothing of the content.
+    /// holds nothing of the content. What it says works: only a folder in the
+    /// place of the file outlasts the delete of a disconnect.
     fn refused(store: &SignInFile, why: &str) {
         let error = get(store).unwrap_err();
         let file = store.dir.join(FILE).display().to_string();
         assert!(error.contains(&file), "{error}");
         assert!(error.contains(why), "{why}: {error}");
-        assert!(error.contains("Lösche sie"), "{error}");
-        assert!(error.contains("w3d cloud connect"), "{error}");
+        let steps = ["w3d cloud disconnect", "w3d cloud connect"].map(|step| error.find(step));
+        assert!(steps[0].is_some() && steps[0] < steps[1], "{error}");
         assert!(!error.contains("refresh"), "{error}");
     }
 
@@ -389,7 +396,7 @@ mod tests {
     fn a_folder_in_its_place_is_refused_and_a_write_leaves_no_token_behind() {
         let (_home, store) = store();
         std::fs::create_dir_all(store.dir.join(FILE)).unwrap();
-        refused(&store, "Sie ist keine gewöhnliche Datei");
+        refused(&store, "Sie ist ein Ordner, lösche ihn zuerst");
         // The new file is written, but cannot take the place.
         let error = set(&store, TOKEN).unwrap_err();
         assert!(!error.contains("refresh"), "{error}");
@@ -448,12 +455,13 @@ mod tests {
         let kept = std::fs::read_to_string(store.dir.join(FILE)).unwrap();
         assert_eq!(kept, OLD);
 
-        // The folder: this user's or root's. With tests run by root, the
-        // folder of the test is root's.
+        // The folder: only this user's, not even root's.
         let own = std::fs::metadata(home.path()).unwrap();
         assert_eq!(folder_fault(&own, own.uid()), None);
-        let other = folder_fault(&own, own.uid() + 1);
-        assert_eq!(other.is_some(), own.uid() != 0);
+        let why = "Ihr Ordner gehört einem anderen Benutzer, übernimm ihn zuerst";
+        assert_eq!(folder_fault(&own, own.uid() + 1), Some(why));
+        let root = std::fs::metadata("/").unwrap();
+        assert_eq!(folder_fault(&root, root.uid() + 1), Some(why));
     }
 
     #[test]
@@ -493,15 +501,56 @@ mod tests {
 
     #[test]
     fn delete_takes_what_read_refuses_and_a_second_one_is_calm() {
-        let (_home, store) = store();
-        delete(&store).unwrap();
+        type Spoil = fn(&SignInFile, &Path);
+        let cases: [(&str, Spoil); 7] = [
+            ("open to others", |_, file| chmod(file, 0o644)),
+            ("in an open folder", |store, _| chmod(&store.dir, 0o777)),
+            ("not to be opened", |_, file| chmod(file, 0o000)),
+            ("too large", |_, file| {
+                std::fs::write(file, "x".repeat(MAX_SIZE as usize + 1)).unwrap()
+            }),
+            ("not text", |_, file| std::fs::write(file, b"\xff").unwrap()),
+            ("a link", |store, file| {
+                std::fs::rename(file, store.dir.join("target")).unwrap();
+                symlink(store.dir.join("target"), file).unwrap();
+            }),
+            ("a link to nowhere", |store, file| {
+                std::fs::remove_file(file).unwrap();
+                symlink(store.dir.join("nowhere"), file).unwrap();
+            }),
+        ];
+        for (what, spoil) in cases {
+            let (_home, store) = store();
+            delete(&store).unwrap();
+            set(&store, OLD).unwrap();
+            let file = store.dir.join(FILE);
+            spoil(&store, &file);
+            // Root opens every file.
+            if what != "not to be opened" || store.user != 0 {
+                assert!(get(&store).is_err(), "{what}");
+            }
+            delete(&store).unwrap();
+            assert!(std::fs::symlink_metadata(&file).is_err(), "{what}");
+            delete(&store).unwrap();
+            assert_eq!(get(&store), Ok(None), "{what}");
+        }
+    }
+
+    /// Whoever holds the file of an earlier new sign-in open, or a second name
+    /// for it, sees nothing of the next one.
+    #[test]
+    fn a_write_takes_a_file_of_its_own_and_not_the_one_left_behind() {
+        let (home, store) = store();
         set(&store, OLD).unwrap();
-        chmod(&store.dir.join(FILE), 0o644);
-        assert!(get(&store).is_err());
-        delete(&store).unwrap();
-        assert!(names(&store).is_empty());
-        delete(&store).unwrap();
-        assert_eq!(get(&store), Ok(None));
+        let left = store.dir.join(NEW);
+        std::fs::write(&left, "left behind").unwrap();
+        chmod(&left, 0o644);
+        let second = home.path().join("second-name");
+        std::fs::hard_link(&left, &second).unwrap();
+        set(&store, TOKEN).unwrap();
+        assert_eq!(mode(&store.dir.join(FILE)), 0o600);
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "left behind");
+        assert_eq!(names(&store), [FILE]);
     }
 
     #[test]

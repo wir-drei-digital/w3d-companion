@@ -110,8 +110,9 @@ time.
 On Linux the sign-in lies in `~/.config/w3d/sign-in.json` (or under `$XDG_CONFIG_HOME`), as plain text.
 The file has mode 0600 and its folder 0700, so no other user of the machine can read it. Root can, and so
 can every program that runs as you and whoever gets hold of a backup of your home. `w3d` refuses a file
-that is a link, belongs to someone else or is open to others, and a folder others may write in, and says
-what to do. `w3d cloud disconnect` deletes the file. There is no switch between file and keychain, and
+that is a link, belongs to someone else or is open to others, and a folder that belongs to someone else or
+that others may write in. Then run `w3d cloud disconnect` and connect again: it deletes the file and says
+that the cloud still knows this machine. There is no switch between file and keychain, and
 no fallback from one to the other.
 
 If your network or your cloud uses certificates of its own, name them in a PEM file with
