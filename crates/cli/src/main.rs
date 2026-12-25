@@ -4,7 +4,7 @@ mod tools;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use w3d_core::auth::{clean_key, LoginNeeds};
 use w3d_core::cloud::{CloudStatus, Credential, Poll};
@@ -220,7 +220,7 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
             println!(
                 "ICM gewählt: {} ({})",
                 printable(&icm.name),
-                icm.path.display()
+                shown(&icm.path)
             );
             if let Some(sentence) = icm.without_manifest() {
                 println!("{sentence}");
@@ -240,15 +240,15 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         Cmd::Install { tool, all, pinned } => {
             return Ok(match tool {
                 Some(id) => print_report(&app.install(&id, pinned)?),
-                None if all => print_items(app, &app.install_all(pinned)?),
-                None => no_tool_named(app, "install"),
+                None if all => print_items(app, &app.install_all(pinned)?)?,
+                None => no_tool_named(app, "install")?,
             })
         }
         Cmd::Update { tool, all } => {
             return Ok(match tool {
                 Some(id) => print_report(&app.update(&id)?),
-                None if all => print_items(app, &app.update_all()?),
-                None => no_tool_named(app, "update"),
+                None if all => print_items(app, &app.update_all()?)?,
+                None => no_tool_named(app, "update")?,
             })
         }
         Cmd::Login { tool } => return login(app, &tool),
@@ -453,7 +453,7 @@ fn fetched_text(info: &IcmInfo, json: bool) -> (String, String) {
     let line = format!(
         "Geholt und gewählt: {} ({})\n",
         printable(&info.name),
-        info.path.display()
+        shown(&info.path)
     );
     (line + &sentence, String::new())
 }
@@ -512,27 +512,32 @@ fn print_report(report: &Report) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The path of an ICM without anything that steers the terminal.
+fn shown(path: &Path) -> String {
+    printable(&path.display().to_string())
+}
+
 /// The sentence that the current ICM has no manifest, so there is nothing to
-/// install or update.
-fn without_manifest(app: &App) -> Option<&'static str> {
-    app.current().ok()?.0.without_manifest()
+/// install or update. An ICM that cannot be read is its error, not a silence.
+fn without_manifest(app: &App) -> Result<Option<&'static str>, Error> {
+    Ok(app.current()?.0.without_manifest())
 }
 
 /// `w3d install` or `update` without a tool and without `--all`: a wrong call,
 /// unless the ICM names no tools at all.
-fn no_tool_named(app: &App, command: &str) -> ExitCode {
-    if let Some(sentence) = without_manifest(app) {
+fn no_tool_named(app: &App, command: &str) -> Result<ExitCode, Error> {
+    if let Some(sentence) = without_manifest(app)? {
         println!("{sentence}");
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
     eprintln!("Nenne ein Werkzeug mit «w3d {command} <werkzeug>» oder nimm alle mit «w3d {command} --all».");
-    ExitCode::from(2)
+    Ok(ExitCode::from(2))
 }
 
 /// One line per tool; exit 1 when one failed.
-fn print_items(app: &App, items: &[Item]) -> ExitCode {
+fn print_items(app: &App, items: &[Item]) -> Result<ExitCode, Error> {
     if items.is_empty() {
-        println!("{}", without_manifest(app).unwrap_or("Nichts zu tun."));
+        println!("{}", without_manifest(app)?.unwrap_or("Nichts zu tun."));
     }
     let mut failed = false;
     for item in items {
@@ -546,11 +551,11 @@ fn print_items(app: &App, items: &[Item]) -> ExitCode {
             }
         }
     }
-    if failed {
+    Ok(if failed {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
-    }
+    })
 }
 
 fn print_status(status: &Status) {
@@ -564,7 +569,7 @@ fn print_status(status: &Status) {
         "{}{}  {}",
         printable(&status.icm.name),
         printable(&version),
-        status.icm.path.display()
+        shown(&status.icm.path)
     );
     match &status.cloud {
         Some(origin) => println!("Cloud: verbunden mit {origin}"),
@@ -655,6 +660,10 @@ mod tests {
             fetched_text(&info, true),
             (format!("{json}\n"), sentence.to_string())
         );
+
+        info.path = PathBuf::from("/x/\u{1b}[2Jmuster-bau\r");
+        let (stdout, _) = fetched_text(&info, false);
+        assert!(stdout.starts_with("Geholt und gewählt: muster-bau (/x/muster-bau)\n"));
 
         info.manifest = Some(PathBuf::from("/x/muster-bau/icm.toml"));
         assert_eq!(

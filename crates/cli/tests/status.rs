@@ -190,12 +190,52 @@ fn a_file_or_a_folder_that_is_gone_is_no_icm_without_tools() {
 
     let path = chosen_without_manifest(home.path());
     std::fs::remove_dir(&path).unwrap();
-    for args in [&["status"][..], &["install", "--all"], &["login", "bexio"]] {
+    for args in [
+        &["status"][..],
+        &["install"],
+        &["update"],
+        &["install", "--all"],
+        &["login", "bexio"],
+    ] {
         let (code, stdout, stderr) = said(home.path(), args);
         assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}");
         assert!(stderr.contains(&path), "{stderr}");
         assert!(stderr.contains("w3d icm use"), "{stderr}");
         assert!(!stderr.contains(NO_MANIFEST), "{stderr}");
+    }
+}
+
+#[test]
+fn install_without_a_tool_gives_the_error_of_the_icm() {
+    let home = home();
+    // No ICM is chosen, then one whose manifest breaks later.
+    for (sentence, chosen) in [("w3d icm use", false), ("kein gültiges TOML", true)] {
+        if chosen {
+            let path = chosen_without_manifest(home.path());
+            std::fs::write(Path::new(&path).join("icm.toml"), "schema = ").unwrap();
+        }
+        for args in [&["install"][..], &["update"], &["install", "--all"]] {
+            let (code, stdout, stderr) = said(home.path(), args);
+            assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}");
+            assert!(stderr.contains(sentence), "{args:?}: {stderr}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn control_characters_in_the_path_of_the_icm_never_reach_the_terminal() {
+    let home = home();
+    let icm = home.path().join("Muster\u{1b}[2J Bau\r");
+    std::fs::create_dir_all(&icm).unwrap();
+    for args in [&["icm", "use", icm.to_str().unwrap()][..], &["status"]] {
+        let (code, stdout, stderr) = said(home.path(), args);
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{args:?}");
+        assert!(stdout.contains("/Muster Bau"), "{stdout:?}");
+        assert!(
+            !stdout.chars().any(|c| c.is_control() && c != '\n'),
+            "{stdout:?}"
+        );
     }
 }
 
