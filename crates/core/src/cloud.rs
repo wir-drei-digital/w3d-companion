@@ -209,6 +209,10 @@ struct Stored {
     refresh_token: String,
 }
 
+fn parse(text: &Secret) -> Option<Stored> {
+    serde_json::from_str(text.expose()).ok()
+}
+
 /// The origin of a cloud: `https`, or `http` on this machine for tests. No
 /// path, no query, no user or password. Without a scheme, `https://` is meant.
 pub fn origin(input: &str) -> Result<String, Error> {
@@ -705,9 +709,10 @@ impl App {
     }
 
     /// Forgets the connection: the token leaves the store, the address the
-    /// config. The cloud is asked to end the device first; when it cannot be
-    /// reached, or the stored token cannot be read, this machine forgets it
-    /// anyway and `note` says so.
+    /// config. The cloud is asked to end the device first. When it cannot be
+    /// reached, or there is no token for it to ask with, this machine forgets
+    /// the connection anyway and `note` says so; without a trace of a
+    /// connection there is nothing to say.
     pub fn cloud_disconnect(&self) -> Result<Disconnected, Error> {
         let held = self.token_lock()?;
         let config_origin = self.config().cloud.map(|c| c.origin);
@@ -715,42 +720,50 @@ impl App {
             signed_out: false,
             note: None,
         };
-        let (stored, unread) = match self.stored(&held) {
-            Ok(stored) => (stored, None),
-            Err(e) => (None, Some(e)),
-        };
-        if unread.is_some() {
-            done.note = Some(
-                "Die gespeicherte Anmeldung liess sich nicht lesen, darum weiss die Cloud nichts vom Trennen. Auf diesem Rechner ist die Verbindung vergessen. In deiner Cloud steht der Laptop noch unter «Mein Konto», trenn ihn dort.".into(),
+        let read = self.stored_text(&held);
+        let stored = read.as_ref().ok().and_then(|text| parse(text.as_ref()?));
+        let own = |stored: &&Stored| Some(&stored.origin) == config_origin.as_ref();
+        if let Some(stored) = stored.as_ref().filter(own) {
+            let answer = self.http.send(
+                &HttpRequest::post_json(
+                    format!("{}/api/auth/sign_out", stored.origin),
+                    &serde_json::json!({ "refresh_token": stored.refresh_token }),
+                )
+                .with_timeout(RENEW_TIMEOUT),
             );
-        }
-        if let Some(stored) = stored {
-            if Some(&stored.origin) == config_origin.as_ref() {
-                let answer = self.http.send(
-                    &HttpRequest::post_json(
-                        format!("{}/api/auth/sign_out", stored.origin),
-                        &serde_json::json!({ "refresh_token": stored.refresh_token }),
+            match answer {
+                Ok(r) if (200..300).contains(&r.status) => done.signed_out = true,
+                Ok(r) => {
+                    done.note = Some(format!(
+                        "Die Cloud antwortete beim Trennen mit {}. Auf diesem Rechner ist die Verbindung trotzdem vergessen. Steht der Laptop in deiner Cloud noch unter «Mein Konto», trenn ihn dort.",
+                        r.status
+                    ))
+                }
+                Err(_) => {
+                    done.note = Some(
+                        "Die Cloud war nicht erreichbar. Auf diesem Rechner ist die Verbindung trotzdem vergessen. In deiner Cloud steht der Laptop noch unter «Mein Konto», dort kannst du ihn trennen.".into(),
                     )
-                    .with_timeout(RENEW_TIMEOUT),
-                );
-                match answer {
-                    Ok(r) if (200..300).contains(&r.status) => done.signed_out = true,
-                    Ok(r) => {
-                        done.note = Some(format!(
-                            "Die Cloud antwortete beim Trennen mit {}. Auf diesem Rechner ist die Verbindung trotzdem vergessen. Steht der Laptop in deiner Cloud noch unter «Mein Konto», trenn ihn dort.",
-                            r.status
-                        ))
-                    }
-                    Err(_) => {
-                        done.note = Some(
-                            "Die Cloud war nicht erreichbar. Auf diesem Rechner ist die Verbindung trotzdem vergessen. In deiner Cloud steht der Laptop noch unter «Mein Konto», dort kannst du ihn trennen.".into(),
-                        )
-                    }
                 }
             }
+        } else {
+            // Nobody was told: silence would pass for a sign-out.
+            let elsewhere = stored.and_then(|stored| origin(&stored.origin).ok());
+            done.note = match (&read, elsewhere) {
+                (Ok(None), _) if config_origin.is_none() => None,
+                (Err(_), _) => Some(
+                    "Die gespeicherte Anmeldung liess sich nicht lesen, darum weiss die Cloud nichts vom Trennen. Auf diesem Rechner ist die Verbindung vergessen. In deiner Cloud steht der Laptop noch unter «Mein Konto», trenn ihn dort.".into(),
+                ),
+                (_, Some(elsewhere)) => Some(format!(
+                    "Die gespeicherte Anmeldung gehört zu {elsewhere}, und damit ist dieser Rechner gerade nicht verbunden. Darum weiss die Cloud nichts vom Trennen. Auf diesem Rechner ist die Verbindung vergessen. Steht der Laptop unter {elsewhere} noch bei «Mein Konto», trenn ihn dort."
+                )),
+                _ => Some(
+                    "Auf diesem Rechner lag keine brauchbare Anmeldung mehr, darum weiss die Cloud nichts vom Trennen. Die Verbindung ist hier vergessen. Steht der Laptop in deiner Cloud noch unter «Mein Konto», trenn ihn dort.".into(),
+                ),
+            };
         }
         // A token neither read nor deleted: why it could not be read says more.
-        self.delete_token(&held).map_err(|e| unread.unwrap_or(e))?;
+        self.delete_token(&held)
+            .map_err(|e| read.err().unwrap_or(e))?;
         self.forget_address(&held)?;
         Ok(done)
     }
@@ -890,9 +903,12 @@ impl App {
         })
     }
 
-    fn stored(&self, _held: &Held) -> Result<Option<Stored>, Error> {
-        let value = self.secrets.get(SERVICE, ACCOUNT).map_err(Error::failed)?;
-        Ok(value.and_then(|v| serde_json::from_str(v.expose()).ok()))
+    fn stored(&self, held: &Held) -> Result<Option<Stored>, Error> {
+        Ok(self.stored_text(held)?.as_ref().and_then(parse))
+    }
+
+    fn stored_text(&self, _held: &Held) -> Result<Option<Secret>, Error> {
+        self.secrets.get(SERVICE, ACCOUNT).map_err(Error::failed)
     }
 
     fn store(&self, _held: &Held, origin: &str, refresh_token: &str) -> Result<(), Error> {

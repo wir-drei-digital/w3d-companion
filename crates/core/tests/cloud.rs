@@ -465,3 +465,67 @@ fn without_a_home_nothing_is_created_and_one_sentence_says_so() {
     }
     assert!(!home.exists(), "nothing in the folder of the call");
 }
+
+/// Disconnects a machine with this address in the config and this text in the
+/// store. No case here has a token for the cloud it is connected to, so nothing
+/// may be sent, and all of it has to be forgotten.
+fn disconnected(address: Option<&str>, stored: Option<&str>) -> Option<String> {
+    use w3d_core::config::{CloudRef, Config};
+    let world = World::new();
+    let origin = |origin: &str| CloudRef {
+        origin: origin.into(),
+    };
+    let config = Config {
+        cloud: address.map(origin),
+        ..Config::default()
+    };
+    config.save(&world.env).unwrap();
+    if let Some(stored) = stored {
+        let entry = (SERVICE.to_string(), ACCOUNT.to_string());
+        let mut store = world.secrets.store.lock().unwrap();
+        store.insert(entry, stored.into());
+    }
+    let done = world.app().cloud_disconnect().unwrap();
+    assert!(!done.signed_out);
+    assert!(world.http.sent().is_empty(), "{:?}", world.http.sent());
+    assert!(world.secrets.value(SERVICE, ACCOUNT).is_none());
+    assert_eq!(Config::load(&world.env).cloud, None);
+    if let Some(note) = &done.note {
+        assert!(note.contains("weiss die Cloud nichts"), "{note}");
+        assert!(note.contains("Mein Konto"), "{note}");
+        assert!(!note.contains("refresh"), "{note}");
+    }
+    done.note
+}
+
+#[test]
+fn disconnect_without_a_trace_of_a_connection_has_nothing_to_say() {
+    assert_eq!(disconnected(None, None), None);
+}
+
+#[test]
+fn disconnect_says_when_the_stored_sign_in_is_gone_or_of_no_use() {
+    for (address, stored) in [
+        (Some(HUB), None),
+        (Some(HUB), Some("")),
+        (Some(HUB), Some(r#"{"refresh_token":"refresh-AAA"}"#)),
+        (None, Some("refresh-AAA")),
+    ] {
+        let note = disconnected(address, stored).expect("a note");
+        assert!(note.contains("keine brauchbare Anmeldung"), "{note}");
+    }
+}
+
+#[test]
+fn disconnect_says_when_the_stored_sign_in_is_for_another_cloud() {
+    let other = "https://cloud.example.com";
+    let stored = format!(r#"{{"origin":"{other}","refresh_token":"refresh-AAA"}}"#);
+    for address in [Some(HUB), None] {
+        let note = disconnected(address, Some(&stored)).expect("a note");
+        assert!(note.contains(other), "{address:?}: {note}");
+    }
+    // An address that is none is not shown.
+    let odd = r#"{"origin":"\u001b[31mrot","refresh_token":"refresh-AAA"}"#;
+    let note = disconnected(Some(HUB), Some(odd)).expect("a note");
+    assert!(!note.contains("[31m"), "{note}");
+}
