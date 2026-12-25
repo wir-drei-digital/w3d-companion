@@ -125,7 +125,8 @@ enum CloudCmd {
         json: bool,
     },
     /// Holt ein ICM der Cloud mit git in einen leeren oder neuen Ordner und wählt es.
-    /// Die Anmeldung beim git-Server ist deine eigene (Schlüsselbund, SSH, Browser).
+    /// Liegt es in deiner Cloud, genügt die Verbindung dieses Rechners. Bei einem anderen
+    /// git-Server zählt deine eigene Anmeldung dort (Schlüsselbund, SSH, Browser).
     Fetch {
         /// Name oder ID des ICM, wie `w3d cloud icms` es nennt.
         icm: String,

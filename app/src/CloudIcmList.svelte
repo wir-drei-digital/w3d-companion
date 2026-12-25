@@ -135,8 +135,8 @@
     {/each}
     {#if list.icms.length}
       <p class="quiet">
-        «Holen» fragt, wohin das ICM soll, und legt es dort in einen neuen Ordner. Die Anmeldung beim
-        git-Server ist deine eigene. Liegt ein ICM schon auf diesem Rechner?
+        «Holen» fragt, wohin das ICM soll, und legt es dort in einen neuen Ordner. Liegt es ausserhalb
+        deiner Cloud, zählt deine eigene Anmeldung beim git-Server. Liegt ein ICM schon auf diesem Rechner?
         <button type="button" class="link" disabled={busy || fetching !== null} onclick={onfolder}>Ordner wählen</button>
       </p>
     {:else}

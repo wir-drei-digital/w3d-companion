@@ -11,7 +11,9 @@ Two faces on one core:
 - **The window** (Tauri 2 with Svelte), for a person without a terminal. It shows nothing the
   command does not know: every button calls one method of the core.
 
-Status: alpha. Commands and file formats can still change, and the installers are not signed yet.
+Status: alpha. Commands and file formats can still change. The [release](#install) holds only the
+command `w3d`, for macOS with an Apple chip and for Linux, and it is not signed. The window you
+[build](#build) yourself for now.
 
 The companion is open source under the Apache License 2.0. The cloud it can connect to (the Hub of
 the wirdrei.digital Business Platform) is a separate, closed product; nothing here lets you host
@@ -32,12 +34,18 @@ release/       build of the release archives (Containerfile for Linux, script, R
 
 ## Install
 
-No release is published yet. Until then, build `w3d` yourself (see Build below).
+The [releases](https://github.com/wir-drei-digital/w3d-companion/releases) hold the command `w3d`,
+one archive per system, and a `checksums.txt`:
 
-Once there is one, the [releases](https://github.com/wir-drei-digital/w3d-companion/releases) hold
-one archive per system, `w3d_<version>_<os>_<arch>.tar.gz` with `<os>` `darwin` or `linux` and
-`<arch>` `arm64` or `amd64`, and a `checksums.txt`. Download the archive for your system and
-`checksums.txt` into one folder, check it and put `w3d` on your path:
+| System | Archive |
+|---|---|
+| macOS with an Apple chip | `w3d_<version>_darwin_arm64.tar.gz` |
+| Linux on Intel or AMD | `w3d_<version>_linux_amd64.tar.gz` |
+| Linux on ARM | `w3d_<version>_linux_arm64.tar.gz` |
+
+There is none for a Mac with an Intel chip or for Windows yet, and none of the window; build those
+yourself (see [Build](#build)). Download the archive for your system and `checksums.txt` into one
+folder, check it and put `w3d` on your path:
 
 ```sh
 shasum -a 256 -c --ignore-missing checksums.txt    # macOS
@@ -83,7 +91,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d cloud status [--json]` | the connection: address, person, this machine's name, browser or code |
 | `w3d cloud disconnect` | signs this machine out at the cloud and forgets the token; says so when the cloud cannot be reached |
 | `w3d cloud icms [--json]` | the ICMs of the cloud, with the HTTPS remote of each one's git |
-| `w3d cloud fetch <icm> <folder> [--json]` | clones the ICM from its own git remote into an empty or new folder and makes it the current ICM |
+| `w3d cloud fetch <icm> <folder> [--json]` | clones the ICM from its own git remote into an empty or new folder and makes it the current ICM (see [Fetching an ICM](#fetching-an-icm)) |
 | `w3d mail folders\|list\|search\|read\|mark\|draft\|send` | the mailbox of the sandbox, through the Hub; `send` sends where the Hub allows it and leaves a draft otherwise |
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
 | `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
@@ -95,7 +103,8 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 `2` wrong call, `3` the Hub cannot be reached or the access of the sandbox is missing or broken.
 The settings lie in `<config dir>/w3d/config.json` (on a Mac `~/Library/Application Support/w3d/`);
 the token of the cloud only in the keychain, never in a file. The access token of the cloud lives only
-in memory.
+in memory; the git of an ICM from the cloud gets one when it asks. An empty `cloud.lock` beside the
+settings lets only one program renew the sign-in at a time.
 
 ### Sandbox and device
 
@@ -126,6 +135,44 @@ line and exit 0; `--offline` asks nothing over the network. With `--json` one li
 
 `cloud.state` is `connected`, `not_connected`, `unreachable`, `revoked`, `expired`, or `null` when
 `--offline` did not ask. Fields that do not apply are `null`.
+
+### Fetching an ICM
+
+`w3d cloud fetch` clones only an ICM from the list of the cloud, with the `git` of the system, only
+over `https://` and with the remote after `--`. Where the ICM lies decides who signs in:
+
+- **In the connected cloud.** The cloud at `https://cloud.example.com` serves its ICMs at
+  `https://git.cloud.example.com/<icm>.git`. For exactly this host `w3d` hands git the app's own
+  token, so there is no password to type, and plain `git pull` and `git push` work in the clone
+  afterwards. This needs a sign-in in the browser; a connection by code gets no token for git.
+- **On any other server** your own sign-in there counts (credential helper, SSH agent, browser prompt
+  of the git host). `w3d` has no part in it and proxies nothing. From the window git runs with
+  `GIT_TERMINAL_PROMPT=0`.
+
+For an ICM of the cloud these lines stand in `.git/config` of the clone, and nothing in your global
+git config:
+
+```ini
+[credential "https://git.cloud.example.com"]
+	helper =
+	helper = !'/path/to/w3d' cloud git-credential --cloud 'https://cloud.example.com'
+[user]
+	email = <account>@git.cloud.example.com
+	name = <your name>
+```
+
+- The empty `helper` drops every other credential helper for this host, so no keychain of git stores
+  the token. The second one asks `w3d` each time git needs a sign-in: it renews the connection of this
+  machine and gives git a token that holds for 15 minutes. The token stands in no file and no argument.
+- For any other host, name or port the helper says nothing. What git asks it to store it ignores.
+- The cloud takes only commits with the address of your account. When it does not name that address,
+  the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now.
+- The line names the `w3d` that fetched the ICM (the window names `~/.icm/bin/w3d`). If you move the
+  program, change the line.
+- **How it ends:** `w3d cloud disconnect` on this machine, or ending the device in the cloud. After
+  that the helper has no token to give and says how to connect again. The files of the clone stay.
+- **What it does not protect against:** any program that runs as you can ask the helper for such a
+  token, as with every credential helper of git.
 
 ### Triggers
 
@@ -190,7 +237,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cd app && npm test && npm run build
 ```
 
-No test touches the network, a real CLI, the keychain, the real home or the real path. The core
+No test touches the network, a real CLI, the keychain, the real home or the real path. The tests of
+fetching an ICM start the `git` of the machine, with a home and a config of their own. The core
 runs against fakes of its traits and a small test program (`crates/core/tests/fixtures/fakecli`);
 the page runs against a fake backend (`app/src/lib/fake.ts`).
 
@@ -219,18 +267,14 @@ values are tokens at the top of `app/src/app.css`; the components use only the r
 
 ## What the first slice does not do
 
-- No sync of an ICM with the cloud, no messages from a device, no service in the background.
-- Fetching an ICM works against the ICM's own git remote with the system's `git` and the person's
-  own sign-in there (credential helper, SSH agent, browser prompt of the git host); `w3d` never
-  asks for, stores or passes on a git password or token, and proxies nothing. Only a remote from
-  the Hub's list is cloned, only over `https://`, with the remote after `--`. From the window git
-  runs with `GIT_TERMINAL_PROMPT=0`. The list itself stays empty with a hint until the Hub gives a
-  laptop a token of the person (the device code gives a runner token, which `GET /api/icms`
-  refuses).
+- No sync of an ICM with the cloud by itself (you run `git pull` and `git push`), no messages from a
+  device, no service in the background.
+- A machine connected by code sees no list of ICMs and fetches none (the code gives a runner token,
+  which `GET /api/icms` and the git of the cloud refuse).
 - Sign-in at the cloud goes through the browser (loopback with PKCE, `/connect/device`). It has
   not been run end to end against a real cloud yet.
-- The app does not update itself, and the installers are not signed (macOS and Windows warn on the
-  first start).
+- Neither the app nor `w3d` updates itself. The app has no installer to download yet, and nothing is
+  signed (macOS and Windows warn on the first start).
 - Tools in Python (`icm-pim`, `board`, `stacks`) are not installed; they show as «vom ICM
   mitgebracht», without buttons.
 - One ICM at a time. The config has room for more.
