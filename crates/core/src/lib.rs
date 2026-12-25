@@ -2,6 +2,7 @@
 //! output, no window. Every effect on the outside goes through `ports`.
 pub mod auth;
 pub mod cloud;
+pub mod cloud_git;
 pub mod config;
 pub mod fetch;
 pub mod frame;
