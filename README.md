@@ -106,6 +106,9 @@ the token of the cloud only in the keychain, never in a file. The access token o
 in memory; the git of an ICM from the cloud gets one when it asks. An empty `cloud.lock` beside the
 settings lets only one program renew the sign-in at a time.
 
+On Linux this build has no lasting store for that token yet: the connection to the cloud ends with
+the command that made it, so for now fetching an ICM from the cloud works on macOS.
+
 If your network or your cloud uses certificates of its own, name them in a PEM file with
 `SSL_CERT_FILE=/path/to/certs.pem`. `w3d` and the window trust them in addition to the built-in
 roots, never instead of them, and a file without a certificate stops every call over the network
@@ -149,7 +152,8 @@ over `https://` and with the remote after `--`. Where the ICM lies decides who s
 - **In the connected cloud.** The cloud at `https://cloud.example.com` serves its ICMs at
   `https://git.cloud.example.com/<icm>.git`. For exactly this host `w3d` hands git the app's own
   token, so there is no password to type, and plain `git pull` and `git push` work in the clone
-  afterwards. This needs a sign-in in the browser; a connection by code gets no token for git.
+  afterwards. This needs a sign-in in the browser; a connection by code gets no token for git. For
+  now it works on macOS, not on Linux (see [Commands](#commands)).
 - **On any other server** your own sign-in there counts (credential helper, SSH agent, browser prompt
   of the git host). `w3d` has no part in it and proxies nothing. From the window git runs with
   `GIT_TERMINAL_PROMPT=0`.
@@ -161,6 +165,7 @@ git config:
 [credential "https://git.cloud.example.com"]
 	helper =
 	helper = !'/path/to/w3d' cloud git-credential --cloud 'https://cloud.example.com'
+	username = w3d
 [user]
 	email = <account>@git.cloud.example.com
 	name = <your name>
@@ -170,8 +175,11 @@ git config:
   the token. The second one asks `w3d` each time git needs a sign-in: it renews the connection of this
   machine and gives git a token that holds for 15 minutes. The token stands in no file and no argument.
 - For any other host, name or port the helper says nothing. What git asks it to store it ignores.
+  The `username` is the same for everyone and keeps a `credential.username` of yours out of it.
 - The cloud takes only commits with the address of your account. When it does not name that address,
-  the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now.
+  the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now. A
+  name or address that a git template of yours put there stays; with another address `w3d` says that
+  the cloud refuses your changes.
 - The line names the `w3d` that fetched the ICM (the window names `~/.icm/bin/w3d`). If you move the
   program, change the line.
 - **How it ends:** `w3d cloud disconnect` on this machine, or ending the device in the cloud. After
@@ -243,7 +251,9 @@ cd app && npm test && npm run build
 ```
 
 No test touches the network, a real CLI, the keychain, the real home or the real path. The tests of
-fetching an ICM start the `git` of the machine, with a home and a config of their own. The core
+fetching an ICM start the `git` and the `openssl` of the machine, with a home and a config of their
+own and a cloud on 127.0.0.1. Run them with a plain `cargo test`: it also builds the small program
+they use as the helper (`crates/core/examples/credential_child.rs`). The core
 runs against fakes of its traits and a small test program (`crates/core/tests/fixtures/fakecli`);
 the page runs against a fake backend (`app/src/lib/fake.ts`).
 
