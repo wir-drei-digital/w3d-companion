@@ -84,7 +84,7 @@ pub struct Whoami {
 
 impl App {
     /// Who and where. Never fails: what is not known stays `null`. With
-    /// `offline` nothing goes over the network and the keychain is not asked.
+    /// `offline` nothing goes over the network and the stored sign-in is not read.
     pub fn whoami(&self, offline: bool) -> Whoami {
         let environment = hub::environment(self.env.as_ref());
         let mut who = Whoami {
@@ -111,7 +111,7 @@ impl App {
     }
 
     /// In a sandbox: the access file and the folder of the call locally, the
-    /// rest from the Hub. The keychain is never asked.
+    /// rest from the Hub. The stored sign-in is never read.
     fn whoami_sandbox(&self, who: &mut Whoami, offline: bool) {
         who.icm = self.env.current_dir().and_then(|dir| icm_around(&dir));
         let file = hub::hub_dir(self.env.as_ref()).join("access.json");
@@ -267,9 +267,13 @@ impl App {
 
 /// The ICM whose folder holds `dir`: the first folder upward with a manifest.
 /// Nobody chose a folder in a sandbox, so the manifest is the only mark there:
-/// an ICM without one is not found.
+/// an ICM without one is not found. `_system` belongs to the ICM above it, even
+/// when the manifest lies right there.
 fn icm_around(dir: &Path) -> Option<Icm> {
-    dir.ancestors().find_map(|folder| {
+    let mut folders = dir
+        .ancestors()
+        .filter(|folder| !folder.ends_with("_system"));
+    folders.find_map(|folder| {
         let path = manifest::find(folder).ok()??;
         let manifest = manifest::read(folder, Some(&path)).ok()?;
         Some(Icm {

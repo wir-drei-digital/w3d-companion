@@ -321,6 +321,26 @@ fn in_a_sandbox_the_version_of_the_icm_may_come_from_its_file() {
     assert_eq!(version(), json!("1.4.0"));
 }
 
+#[test]
+fn in_a_sandbox_inside_system_the_icm_is_the_folder_above() {
+    let world = sandbox();
+    let icm = icm_folder(world.dir.path(), "_system/icm.toml");
+    let below = icm.join("_system").join("setup");
+    std::fs::create_dir_all(&below).unwrap();
+    // As the folder names itself, and as the ICM above does.
+    std::fs::write(icm.join("_system/VERSION"), "9.9.9\n").unwrap();
+    std::fs::write(icm.join("VERSION"), "1.4.0\n").unwrap();
+    let without = "schema = 1\n[icm]\nname = \"muster\"\n";
+    std::fs::write(icm.join("_system/icm.toml"), without).unwrap();
+    for inside in [icm.join("_system"), below] {
+        *world.env.cwd.lock().unwrap() = Some(inside);
+        assert_eq!(
+            as_json(&world.app().whoami(true))["icm"],
+            json!({"name": "muster", "version": "1.4.0", "path": icm.to_str().unwrap()})
+        );
+    }
+}
+
 // The device.
 
 #[test]
