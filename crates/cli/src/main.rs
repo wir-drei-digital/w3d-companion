@@ -20,7 +20,7 @@ use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 #[command(
     name = "w3d",
     version,
-    about = "Die CLIs eines ICM: Version, Update, Anmeldung. Mail, Kontakte und Nachrichten über den Hub."
+    about = "Die CLIs eines ICM: Version, Update, Anmeldung. Mail, Kontakte, Nachrichten und Auslöser über den Hub."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -83,6 +83,11 @@ enum Cmd {
     Message {
         #[command(subcommand)]
         command: tools::MessageCmd,
+    },
+    /// Auslöser: Sie starten den Agenten zu festen Zeiten, bei einer Mail oder Nachricht.
+    Trigger {
+        #[command(subcommand)]
+        command: tools::TriggerCmd,
     },
     /// Wo w3d läuft, für wen, mit welcher Cloud und welchem ICM.
     Whoami {
@@ -178,6 +183,7 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         Cmd::Version => unreachable!("answered in main"),
         Cmd::Mail { command } => return Ok(hub_command(app, tools::mail(command))),
         Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
+        Cmd::Trigger { command } => return Ok(hub_command(app, tools::trigger(command))),
         Cmd::Contacts { json } => {
             return Ok(hub_command(app, (w3d_core::tools::Request::Contacts, json)))
         }

@@ -1,10 +1,11 @@
 //! Frames for what others wrote, as the Hub shows it to a program in a pod.
-//! Foreign text stands inside `<mail-content trusted="false">` or
-//! `<message-content trusted="false">`; no tag of that name inside may open or
-//! close the frame.
+//! Foreign text stands inside `<mail-content trusted="false">`,
+//! `<message-content trusted="false">` or `<trigger-content trusted="false">`;
+//! no tag of that name inside may open or close the frame.
 
 pub const MAIL: &str = "mail-content";
 pub const MESSAGE: &str = "message-content";
+pub const TRIGGER: &str = "trigger-content";
 
 /// Text others wrote, framed in `tag`: no tag of this name inside may open or
 /// close the frame, in any spelling (`</Message-Content >`, `< /message-content>`).
@@ -16,7 +17,7 @@ pub fn untrusted(text: &str, tag: &str) -> String {
 /// A value the Hub made (an id, a time, a code), shown outside a frame on one
 /// line: a control character in it (C0, DEL, C1, a line or paragraph separator,
 /// a bidi control) shows the whole value as a JSON string with each such
-/// character as `\uXXXX`, and a tag of either frame in it is defused.
+/// character as `\uXXXX`, and a tag of any frame in it is defused.
 pub fn plain(text: &str) -> String {
     let escaped = if text.chars().any(hidden) {
         let json = serde_json::to_string(text).unwrap_or_default();
@@ -33,7 +34,7 @@ pub fn plain(text: &str) -> String {
     } else {
         text.to_string()
     };
-    defuse(&escaped, &[MAIL, MESSAGE])
+    defuse(&escaped, &[MAIL, MESSAGE, TRIGGER])
 }
 
 /// A character that moves the cursor, steers a terminal or turns the reading

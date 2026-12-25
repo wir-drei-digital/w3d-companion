@@ -1,7 +1,7 @@
-//! `w3d mail`, `w3d contacts` and `w3d message`: the switches, turned into a
-//! request of the core. Checks, the call and the text live in `w3d_core::tools`.
+//! `w3d mail`, `w3d contacts`, `w3d message` and `w3d trigger`: the switches,
+//! turned into a request of the core. Checks, the call and the text live in `w3d_core::tools`.
 use clap::{Args, Subcommand};
-use w3d_core::tools::{Compose, Filters, Request};
+use w3d_core::tools::{Compose, Filters, NewTrigger, Request};
 
 #[derive(Subcommand)]
 pub enum MailCmd {
@@ -175,6 +175,83 @@ pub struct TextArgs {
     json: bool,
 }
 
+#[derive(Subcommand)]
+pub enum TriggerCmd {
+    /// Deine Auslöser in dieser Sandbox, mit ID, Zustand und den nächsten Zeiten.
+    List {
+        /// Die Antwort des Hubs als JSON, eine Zeile.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Einen Auslöser anlegen. Er ist sofort aktiv.
+    /// Nenne genau eines: --schedule, --mail oder --message.
+    Create {
+        #[command(flatten)]
+        new: NewTriggerArgs,
+    },
+    /// Einen Auslöser pausieren.
+    Pause {
+        /// Die ID aus trigger list.
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Einen Auslöser fortsetzen, den w3d trigger pausiert hat.
+    Resume {
+        /// Die ID aus trigger list.
+        id: String,
+        /// Verwerfen, was in der Pause kam, statt es nachzuarbeiten.
+        #[arg(long)]
+        discard: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Einen Auslöser für immer beenden.
+    End {
+        /// Die ID aus trigger list.
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+pub struct NewTriggerArgs {
+    /// Name. Gibt es ihn im Projekt schon, entsteht kein zweiter Auslöser.
+    #[arg(long)]
+    name: String,
+    /// Zu festen Zeiten, etwa «werktags um 7» oder «jeden Montag um 8».
+    #[arg(long, value_name = "TEXT")]
+    schedule: Option<String>,
+    /// Wenn eine Mail kommt.
+    #[arg(long)]
+    mail: bool,
+    /// Wenn eine Nachricht kommt.
+    #[arg(long)]
+    message: bool,
+    /// Nur von diesem Absender: bei --mail eine Adresse, bei --message die ID
+    /// der Sandbox (sbx_…) oder ein Name, den nur eine trägt. Mehrmals für mehrere.
+    #[arg(long)]
+    from: Vec<String>,
+    /// Bei --mail: nur mit diesem Wort im Betreff.
+    #[arg(long)]
+    subject: Option<String>,
+    /// Name des Projekts, nötig, wenn die Sandbox mehrere hat.
+    #[arg(long)]
+    project: Option<String>,
+    /// Wohin das Ergebnis geht: workbench (Hinweis, die Vorgabe), mail_owner
+    /// (Mail ins eigene Postfach), reply (nur mit --mail) oder message_back
+    /// (nur mit --message).
+    #[arg(long)]
+    result: Option<String>,
+    /// Datei mit der Anweisung an den Agenten, - für die Eingabe.
+    #[arg(long)]
+    instruction_file: String,
+    /// Die Antwort des Hubs als JSON, eine Zeile.
+    #[arg(long)]
+    json: bool,
+}
+
 fn switch(on: bool, off: bool) -> Option<bool> {
     match (on, off) {
         (true, _) => Some(true),
@@ -288,5 +365,28 @@ pub fn message(command: MessageCmd) -> (Request, bool) {
             },
             text.json,
         ),
+    }
+}
+
+pub fn trigger(command: TriggerCmd) -> (Request, bool) {
+    match command {
+        TriggerCmd::List { json } => (Request::TriggerList, json),
+        TriggerCmd::Create { new } => (
+            Request::TriggerCreate(NewTrigger {
+                name: new.name,
+                schedule: new.schedule,
+                mail: new.mail,
+                message: new.message,
+                from: new.from,
+                subject: new.subject,
+                project: new.project,
+                result: new.result,
+                instruction_file: new.instruction_file,
+            }),
+            new.json,
+        ),
+        TriggerCmd::Pause { id, json } => (Request::TriggerPause { id }, json),
+        TriggerCmd::Resume { id, discard, json } => (Request::TriggerResume { id, discard }, json),
+        TriggerCmd::End { id, json } => (Request::TriggerEnd { id }, json),
     }
 }

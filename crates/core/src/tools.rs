@@ -1,6 +1,7 @@
-//! The commands `mail`, `contacts` and `message`: their arguments for the
-//! tools of the Hub and their answer as text, as the program `hub` showed it.
-use crate::frame::{self, plain, MAIL, MESSAGE};
+//! The commands `mail`, `contacts`, `message` and `trigger`: their arguments for
+//! the tools of the Hub and their answer as text, the first three as the program
+//! `hub` showed it.
+use crate::frame::{self, plain, MAIL, MESSAGE, TRIGGER};
 use crate::hub::{self, Environment, HubError, ODD};
 use crate::ports::{printable, Env};
 use crate::App;
@@ -35,6 +36,27 @@ pub struct Compose {
     pub reply_all: bool,
     pub quote: bool,
 }
+
+/// The switches of `trigger create`: exactly one of `schedule`, `mail` and
+/// `message` says what starts it.
+#[derive(Debug, Clone, Default)]
+pub struct NewTrigger {
+    pub name: String,
+    pub schedule: Option<String>,
+    pub mail: bool,
+    pub message: bool,
+    /// Addresses with `mail`, sandboxes with `message`.
+    pub from: Vec<String>,
+    pub subject: Option<String>,
+    pub project: Option<String>,
+    /// One of `RESULTS`; the Hub decides when it is missing.
+    pub result: Option<String>,
+    /// A file with the instruction, `-` for standard input.
+    pub instruction_file: String,
+}
+
+/// Where the result of a run may go.
+const RESULTS: [&str; 4] = ["workbench", "mail_owner", "reply", "message_back"];
 
 /// One command, as parsed.
 #[derive(Debug, Clone)]
@@ -77,6 +99,19 @@ pub enum Request {
         text_file: String,
         files: Vec<String>,
     },
+    TriggerList,
+    TriggerCreate(NewTrigger),
+    TriggerPause {
+        id: String,
+    },
+    TriggerResume {
+        id: String,
+        /// Drop what waited instead of working it off.
+        discard: bool,
+    },
+    TriggerEnd {
+        id: String,
+    },
 }
 
 /// What a command printed and its exit code.
@@ -96,7 +131,8 @@ pub fn build(
     build_reading(env, request, &mut Texts::Read(stdin))
 }
 
-/// Where the text of `--body-file` and `--text-file` comes from.
+/// Where the text of `--body-file`, `--text-file` and `--instruction-file`
+/// comes from.
 enum Texts<'a> {
     Read(&'a mut dyn Read),
     /// On a device nothing goes out: no file and no standard input is read.
@@ -190,7 +226,78 @@ fn build_reading(
                 json!({ "in_reply_to": id, "text": text, "files": files }),
             )
         }
+        Request::TriggerList => ("list_triggers", json!({})),
+        Request::TriggerCreate(new) => ("create_trigger", new_trigger(new, stdin)?),
+        Request::TriggerPause { id } => ("pause_trigger", json!({ "id": id })),
+        Request::TriggerResume { id, discard } => {
+            let mode = if *discard { "discard" } else { "catch_up" };
+            ("resume_trigger", json!({ "id": id, "mode": mode }))
+        }
+        Request::TriggerEnd { id } => ("end_trigger", json!({ "id": id })),
     })
+}
+
+/// The arguments of a new trigger, only those given. The instruction is read last.
+fn new_trigger(new: &NewTrigger, stdin: &mut Texts) -> Result<Value, String> {
+    let source = match (&new.schedule, new.mail, new.message) {
+        (Some(_), false, false) => "time",
+        (None, true, false) => "mail",
+        (None, false, true) => "message",
+        _ => return Err("Nenne genau eines: --schedule, --mail oder --message.".into()),
+    };
+    if !new.from.is_empty() && source == "time" {
+        return Err("--from gilt nur mit --mail oder --message.".into());
+    }
+    if new.subject.is_some() && source != "mail" {
+        return Err("--subject gilt nur mit --mail.".into());
+    }
+    match new.result.as_deref() {
+        Some("reply") if source != "mail" => {
+            return Err("--result reply gilt nur mit --mail.".into())
+        }
+        Some("message_back") if source != "message" => {
+            return Err("--result message_back gilt nur mit --message.".into())
+        }
+        Some(result) if !RESULTS.contains(&result) => {
+            return Err("--result kennt workbench, mail_owner, reply und message_back.".into())
+        }
+        _ => {}
+    }
+    // An empty filter (an unset variable of the shell) must not go out as none:
+    // the trigger would start for more than was meant.
+    let given = [
+        ("--name", Some(&new.name)),
+        ("--schedule", new.schedule.as_ref()),
+        ("--subject", new.subject.as_ref()),
+        ("--project", new.project.as_ref()),
+    ];
+    let from = new.from.iter().map(|from| ("--from", Some(from)));
+    for (flag, value) in given.into_iter().chain(from) {
+        if value.is_some_and(|v| v.trim().is_empty()) {
+            return Err(format!("{flag} ist leer."));
+        }
+    }
+    let mut args = Map::new();
+    args.insert("name".into(), json!(new.name));
+    args.insert("source".into(), json!(source));
+    if !new.from.is_empty() {
+        args.insert("from".into(), json!(new.from));
+    }
+    for (key, value) in [
+        ("schedule", &new.schedule),
+        ("subject", &new.subject),
+        ("project", &new.project),
+        ("result_to", &new.result),
+    ] {
+        if let Some(value) = value {
+            args.insert(key.into(), json!(value));
+        }
+    }
+    args.insert(
+        "instruction".into(),
+        json!(text_of(&new.instruction_file, stdin)?),
+    );
+    Ok(Value::Object(args))
 }
 
 fn filter_args(filters: &Filters, mut args: Map<String, Value>) -> Value {
@@ -345,6 +452,11 @@ pub fn render(request: &Request, data: &Value) -> Result<String, HubError> {
         }
         Request::MessageRead { .. } => show_read(data),
         Request::MessageSend { .. } | Request::MessageReply { .. } => show_message(data),
+        Request::TriggerList => show_triggers(data),
+        Request::TriggerCreate(_) => show_created(data),
+        Request::TriggerPause { .. } => show_changed(data, "Auslöser pausiert."),
+        Request::TriggerResume { .. } => show_changed(data, "Auslöser fortgesetzt."),
+        Request::TriggerEnd { .. } => show_changed(data, "Auslöser beendet."),
     };
     shown.map_err(|Odd| HubError::Unreachable(ODD.into()))
 }
@@ -877,5 +989,132 @@ fn show_message(data: &Value) -> Shown {
     Ok(format!(
         "{head}\n{}",
         framed(&format!("An: {}", py_str(get(data, "name")?)))
+    ))
+}
+
+/// A code of the Hub in words; one `w3d` does not know yet shows as it is.
+fn word(code: &Value, known: &[(&str, &str)]) -> String {
+    known
+        .iter()
+        .find(|(name, _)| code.as_str() == Some(name))
+        .map_or_else(|| plain_of(code), |(_, word)| word.to_string())
+}
+
+fn trigger_state(trigger: &Value) -> Result<String, Odd> {
+    let status = word(
+        get(trigger, "status")?,
+        &[
+            ("active", "aktiv"),
+            ("paused", "pausiert"),
+            ("ended", "beendet"),
+        ],
+    );
+    let reason = get(trigger, "paused_reason")?;
+    if !truthy(reason) {
+        return Ok(status);
+    }
+    let reason = word(
+        reason,
+        &[
+            ("by_tool", "mit w3d trigger"),
+            ("by_person", "von einem Menschen"),
+            ("by_admin", "im Cockpit"),
+            ("too_many_runs", "zu viele Läufe in einer Stunde"),
+            ("too_many_events", "zu viele Ereignisse warten"),
+        ],
+    );
+    Ok(format!("{status} ({reason})"))
+}
+
+/// One trigger: outside the frame what the Hub vouches for (id, codes, times),
+/// inside it every free text, since a session that read a prepared mail may
+/// have written it.
+fn trigger_block(trigger: &Value) -> Shown {
+    let mut head = vec![plain_of(at(trigger, "id")?)];
+    let source = get(trigger, "source")?;
+    if truthy(source) {
+        head.push(word(
+            source,
+            &[
+                ("time", "nach Zeitplan"),
+                ("mail", "bei einer Mail"),
+                ("message", "bei einer Nachricht"),
+            ],
+        ));
+    }
+    if truthy(get(trigger, "status")?) {
+        head.push(trigger_state(trigger)?);
+    }
+    let result = get(trigger, "result_to")?;
+    if truthy(result) {
+        let result = word(
+            result,
+            &[
+                ("workbench", "als Hinweis"),
+                ("mail_owner", "als Mail ins eigene Postfach"),
+                ("reply", "als Antwort auf die Mail"),
+                ("message_back", "als Antwort auf die Nachricht"),
+            ],
+        );
+        head.push(format!("Ergebnis {result}"));
+    }
+    let created_via = get(trigger, "created_via")?;
+    if truthy(created_via) {
+        let by = word(
+            created_via,
+            &[
+                ("tool", "in einer Sitzung"),
+                ("person", "von einem Menschen"),
+            ],
+        );
+        head.push(format!("{by} angelegt"));
+    }
+    let mut lines = vec![head.join(" | ")];
+    let next = list_or_falsy(trigger, "next")?;
+    if !next.is_empty() {
+        let times: Vec<String> = next.iter().map(plain_of).collect();
+        lines.push(format!("Nächste Läufe: {}", times.join(", ")));
+    }
+    let mut written = Vec::new();
+    for (label, key) in [
+        ("Name", "name"),
+        ("Projekt", "project"),
+        ("Wann", "when"),
+        ("Anweisung", "instruction"),
+    ] {
+        let value = get(trigger, key)?;
+        if truthy(value) {
+            written.push(format!("{label}: {}", py_str(value)));
+        }
+    }
+    lines.push(frame::untrusted(&written.join("\n"), TRIGGER));
+    Ok(lines.join("\n"))
+}
+
+fn show_triggers(data: &Value) -> Shown {
+    let triggers = at(data, "triggers")?.as_array().ok_or(Odd)?;
+    if triggers.is_empty() {
+        return Ok("Keine Auslöser.".into());
+    }
+    let blocks: Result<Vec<String>, Odd> = triggers.iter().map(trigger_block).collect();
+    Ok(blocks?.join("\n"))
+}
+
+fn show_created(data: &Value) -> Shown {
+    let created = at(data, "created")?.as_bool().ok_or(Odd)?;
+    show_changed(
+        data,
+        if created {
+            "Auslöser angelegt."
+        } else {
+            "Gibt es schon, angelegt ist nichts."
+        },
+    )
+}
+
+fn show_changed(data: &Value, sentence: &str) -> Shown {
+    Ok(format!(
+        "{sentence}\n{}",
+        trigger_block(at(data, "trigger")?)?
     ))
 }

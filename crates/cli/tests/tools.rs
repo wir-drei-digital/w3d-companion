@@ -878,6 +878,221 @@ fn on_a_device_body_file_dash_is_refused_without_waiting_for_input() {
         .unwrap();
     assert_eq!(
         err,
-        "Mail und Nachrichten gehen vom Laptop noch nicht über w3d.\n"
+        "Mail, Nachrichten und Auslöser gehen vom Laptop noch nicht über w3d.\n"
     );
+}
+
+/// The answer that fits every command of `trigger`.
+const TRIGGER_ANSWER: &str = r#"{"data": {"created": true, "trigger": {"id": "trg_1", "name": "Posteingang"}, "triggers": [], "trusted": false}}"#;
+
+#[test]
+fn each_trigger_command_sends_its_tool_and_its_arguments() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    stub.answer(200, TRIGGER_ANSWER);
+    pod.file("auftrag.txt", "Fass die Mails zusammen.\n");
+    let create = |rest: &[&'static str]| {
+        let mut args = vec![
+            "trigger",
+            "create",
+            "--name",
+            "Posteingang",
+            "--instruction-file",
+            "auftrag.txt",
+        ];
+        args.extend(rest);
+        args
+    };
+    let instruction = "Fass die Mails zusammen.\n";
+    let cases: Vec<(Vec<&str>, &str, Value)> = vec![
+        (vec!["trigger", "list"], "list_triggers", json!({})),
+        (
+            create(&["--schedule", "werktags um 7"]),
+            "create_trigger",
+            json!({"name": "Posteingang", "source": "time", "schedule": "werktags um 7", "instruction": instruction}),
+        ),
+        (
+            create(&[
+                "--mail",
+                "--from",
+                "anna@example.com",
+                "--from",
+                "ben@example.com",
+                "--subject",
+                "Offerte",
+                "--project",
+                "Verkauf",
+                "--result",
+                "reply",
+            ]),
+            "create_trigger",
+            json!({"name": "Posteingang", "source": "mail", "from": ["anna@example.com", "ben@example.com"], "subject": "Offerte", "project": "Verkauf", "result_to": "reply", "instruction": instruction}),
+        ),
+        (
+            create(&["--message", "--from", "sbx_1", "--result", "message_back"]),
+            "create_trigger",
+            json!({"name": "Posteingang", "source": "message", "from": ["sbx_1"], "result_to": "message_back", "instruction": instruction}),
+        ),
+        (
+            create(&["--message"]),
+            "create_trigger",
+            json!({"name": "Posteingang", "source": "message", "instruction": instruction}),
+        ),
+        (
+            vec!["trigger", "pause", "trg_1"],
+            "pause_trigger",
+            json!({"id": "trg_1"}),
+        ),
+        (
+            vec!["trigger", "resume", "trg_1"],
+            "resume_trigger",
+            json!({"id": "trg_1", "mode": "catch_up"}),
+        ),
+        (
+            vec!["trigger", "resume", "trg_1", "--discard"],
+            "resume_trigger",
+            json!({"id": "trg_1", "mode": "discard"}),
+        ),
+        (
+            vec!["trigger", "end", "trg_1"],
+            "end_trigger",
+            json!({"id": "trg_1"}),
+        ),
+    ];
+    for (mut args, tool, body) in cases {
+        for json in [false, true] {
+            if json {
+                args.push("--json");
+            }
+            let (path, sent_body) = sent(&stub, &pod, &args);
+            assert_eq!(path, format!("/pod/v1/tools/{tool}"), "{args:?}");
+            assert_eq!(sent_body, body, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn trigger_create_with_none_or_two_of_schedule_mail_and_message_exits_2_before_any_call() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    pod.file("auftrag.txt", "Text");
+    for source in [
+        &[][..],
+        &["--schedule", "werktags um 7", "--mail"][..],
+        &["--schedule", "werktags um 7", "--message"][..],
+        &["--mail", "--message"][..],
+        &["--schedule", "werktags um 7", "--mail", "--message"][..],
+    ] {
+        let mut args = vec![
+            "trigger",
+            "create",
+            "--name",
+            "N",
+            "--instruction-file",
+            "auftrag.txt",
+        ];
+        args.extend(source);
+        let out = pod.w3d(&args);
+        assert_eq!(out.status.code(), Some(2), "{source:?}");
+        assert_eq!(
+            stderr(&out),
+            "Nenne genau eines: --schedule, --mail oder --message.\n",
+            "{source:?}"
+        );
+        assert_eq!(stdout(&out), "", "{source:?}");
+    }
+    for args in [
+        &["trigger", "create", "--name", "N", "--mail"][..],
+        &[
+            "trigger",
+            "create",
+            "--instruction-file",
+            "auftrag.txt",
+            "--mail",
+        ][..],
+        &["trigger", "pause"][..],
+        &["trigger", "end", "trg_1", "--discard"][..],
+    ] {
+        assert_eq!(pod.w3d(args).status.code(), Some(2), "{args:?}");
+    }
+    assert!(stub.calls().is_empty());
+}
+
+#[test]
+fn trigger_create_reads_the_instruction_from_standard_input() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    stub.answer(200, TRIGGER_ANSWER);
+    let mut child = pod
+        .command(&[
+            "trigger",
+            "create",
+            "--name",
+            "Posteingang",
+            "--schedule",
+            "werktags um 7",
+            "--instruction-file",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Aus der Eingabe\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stub.last().body["instruction"], json!("Aus der Eingabe\n"));
+}
+
+#[test]
+fn a_refusal_of_trigger_create_exits_1_word_for_word_on_stderr() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    pod.file("auftrag.txt", "Text");
+    let sentence = "Diese Zeit versteht der Hub nicht. Schreib sie etwa so: «jeden Montag um 8» oder «werktags um 7:30».";
+    stub.answer(
+        422,
+        &json!({"error": {"code": "refused", "message": sentence}}).to_string(),
+    );
+    let out = pod.w3d(&[
+        "trigger",
+        "create",
+        "--name",
+        "N",
+        "--schedule",
+        "irgendwann",
+        "--instruction-file",
+        "auftrag.txt",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), format!("{sentence}\n"));
+}
+
+#[test]
+fn on_a_device_trigger_is_refused_like_mail_and_message() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    for args in [
+        &["trigger", "list"][..],
+        &["trigger", "end", "trg_1", "--json"][..],
+        &["mail", "list"][..],
+        &["message", "list"][..],
+    ] {
+        let out = pod.command(args).env_remove("HUB_DIR").output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(
+            stderr(&out),
+            "Mail, Nachrichten und Auslöser gehen vom Laptop noch nicht über w3d.\n",
+            "{args:?}"
+        );
+    }
+    assert!(stub.calls().is_empty());
 }

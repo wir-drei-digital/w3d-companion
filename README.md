@@ -87,6 +87,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d mail folders\|list\|search\|read\|mark\|draft\|send` | the mailbox of the sandbox, through the Hub; `send` sends where the Hub allows it and leaves a draft otherwise |
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
 | `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
+| `w3d trigger list\|create\|pause\|resume\|end` | triggers that start the agent of the sandbox at set times, on a mail or on a message (see [Triggers](#triggers)) |
 | `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which ICM |
 | `w3d version` | the version, the same line as `w3d --version`; touches nothing |
 
@@ -101,15 +102,15 @@ in memory.
 `w3d` knows where it runs by the place, not by a file: it is in a **sandbox** (a pod of the cloud)
 when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherwise.
 
-- In a sandbox `mail`, `contacts` and `message` call the tools of the Hub at
+- In a sandbox `mail`, `contacts`, `message` and `trigger` call the tools of the Hub at
   `POST {url}/pod/v1/tools/{name}` with the key from the access file of the pod (`$HUB_DIR/access.json`,
   by default `/var/wb/hub/access.json`). The call follows no redirect and waits 120 s at most.
-  Content from outside (mails, messages, names) comes framed as untrusted. A missing or broken
+  Content from outside (mails, messages, names, instructions of triggers) comes framed as untrusted. A missing or broken
   access file is exit 3, never a fall-back to the sign-in of a device.
 - In a sandbox the local commands do not hold: `cloud …` as well as `install`, `update`, `login` and
   `logout` answer with a sentence and exit 1, write nothing and never ask the keychain. `status`,
   `icm use` and `whoami` hold everywhere.
-- On a device `mail`, `contacts` and `message` are refused for now.
+- On a device `mail`, `contacts`, `message` and `trigger` are refused for now.
 
 `whoami` has a local part that needs no network and a cloud part. In a sandbox the local part is
 the access file and the ICM whose folder holds the current folder (searched upward for `icm.toml`
@@ -125,6 +126,36 @@ line and exit 0; `--offline` asks nothing over the network. With `--json` one li
 
 `cloud.state` is `connected`, `not_connected`, `unreachable`, `revoked`, `expired`, or `null` when
 `--offline` did not ask. Fields that do not apply are `null`.
+
+### Triggers
+
+A trigger starts the agent without a person: at set times, when a mail comes or when a message
+comes. The Hub decides what is allowed and says why it refuses.
+
+```sh
+w3d trigger list
+w3d trigger create --name "Morning mail" --schedule "werktags um 7" --instruction-file task.md
+w3d trigger create --name "Quotes" --mail --from anna@example.com --subject Offerte \
+  --result reply --instruction-file task.md
+echo "Check the receipts." | w3d trigger create --name "Receipts" --message --instruction-file -
+w3d trigger pause <id>
+w3d trigger resume <id>          # works off what came in while it was paused; --discard drops it
+w3d trigger end <id>             # for good
+```
+
+- `create` needs a `--name`, an `--instruction-file` (`-` reads standard input) and exactly one of
+  `--schedule`, `--mail` and `--message`. The schedule is a phrase in German. The trigger is active
+  at once.
+- `--from` takes an address with `--mail` and a sandbox (ID or a name only one has) with
+  `--message`; repeat it for more. `--subject` goes only with `--mail`. `--project` names the
+  project when the sandbox has several.
+- `--result` says where the result goes: `workbench` (a notice, the default), `mail_owner` (a mail
+  to the own mailbox), `reply` (only with `--mail`) or `message_back` (only with `--message`).
+- When the project already has a trigger of that name, `create` makes none, says so and shows the
+  existing one (exit 0, `"created": false` with `--json`). To change a trigger, end it and create it
+  anew.
+- Name, project, time and instruction of a trigger stand inside `<trigger-content trusted="false">`:
+  a session that read a prepared mail may have written them.
 
 ## The manifest
 

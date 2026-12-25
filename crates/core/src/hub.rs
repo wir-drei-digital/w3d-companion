@@ -19,7 +19,7 @@ pub const ODD: &str = "Der Hub antwortet nicht wie erwartet.";
 pub const KEY_REFUSED: &str = "Der Hub nimmt den Schlüssel dieses Pods nicht an.";
 /// A 404 `unknown_tool` without a sentence: like any answer without one.
 const UNKNOWN_TOOL_UNSAID: &str = "Der Hub antwortet nicht wie erwartet (Status 404).";
-pub const ON_DEVICE: &str = "Mail und Nachrichten gehen vom Laptop noch nicht über w3d.";
+pub const ON_DEVICE: &str = "Mail, Nachrichten und Auslöser gehen vom Laptop noch nicht über w3d.";
 pub const NO_SIGN_IN: &str =
     "In einer Sandbox meldest du dich nicht an. Der Pod weist sich selbst aus.";
 pub const FIXED_TOOLS: &str =
