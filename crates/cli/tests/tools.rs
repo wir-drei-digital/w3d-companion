@@ -1096,3 +1096,21 @@ fn on_a_device_trigger_is_refused_like_mail_and_message() {
     }
     assert!(stub.calls().is_empty());
 }
+
+#[test]
+fn the_help_of_trigger_create_says_who_starts_it() {
+    let pod = Pod::new("http://127.0.0.1:9");
+    let out = pod.w3d(&["trigger", "create", "--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    let help = stdout(&out)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for sentence in [
+        "Ohne --from startet ihn nur eine Antwort auf eine Nachricht dieser Sandbox",
+        "In der Sandbox einer Person braucht es --from",
+        "In der Sandbox eines Agenten führt der Admin die Liste der Absender",
+    ] {
+        assert!(help.contains(sentence), "{sentence}: {help}");
+    }
+}

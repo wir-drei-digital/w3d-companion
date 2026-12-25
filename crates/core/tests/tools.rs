@@ -82,11 +82,11 @@ impl Pod {
     }
 
     fn run(&self, request: Request) -> Done {
-        self.run_with(request, false, "")
+        self.run_with(request, false, "Aus der Eingabe")
     }
 
     fn json(&self, request: Request) -> Done {
-        self.run_with(request, true, "")
+        self.run_with(request, true, "Aus der Eingabe")
     }
 
     fn run_with(&self, request: Request, json: bool, stdin: &str) -> Done {
@@ -1279,6 +1279,27 @@ fn trigger_create_refuses_a_wrong_call_with_exit_2_before_any_call_or_input() {
             },
             "--subject ist leer.",
         ),
+        (
+            NewTrigger {
+                name: " ".into(),
+                ..mail()
+            },
+            "--name ist leer.",
+        ),
+        (
+            NewTrigger {
+                schedule: s(""),
+                ..base()
+            },
+            "--schedule ist leer.",
+        ),
+        (
+            NewTrigger {
+                project: s(""),
+                ..mail()
+            },
+            "--project ist leer.",
+        ),
     ];
     for (new, sentence) in cases {
         let request = Request::TriggerCreate(new);
@@ -1535,5 +1556,54 @@ fn a_trigger_answer_that_does_not_fit_exits_3_and_json_prints_it_as_it_is() {
         ok(&done);
         assert_eq!(serde_json::from_str::<Value>(&done.stdout).unwrap(), data);
         assert_eq!(done.stdout.matches('\n').count(), 1);
+    }
+}
+
+#[test]
+fn trigger_create_with_an_empty_instruction_exits_2_before_any_call() {
+    let pod = Pod::new();
+    let empty = pod.file("leer.txt", "");
+    let blank = pod.file("blank.txt", " \n\t\n");
+    for (file, input) in [
+        (empty.as_str(), "x"),
+        (&blank, "x"),
+        ("-", ""),
+        ("-", " \n"),
+    ] {
+        let done = pod.run_with(Request::TriggerCreate(at_seven(file)), false, input);
+        assert_eq!(done.code, 2, "{file} {input:?}");
+        assert_eq!(done.stderr, "Die Anweisung ist leer.\n");
+        assert_eq!(done.stdout, "");
+    }
+    assert_eq!(pod.calls(), 0);
+}
+
+#[test]
+fn a_line_break_in_a_field_of_a_trigger_forges_no_line_in_the_frame() {
+    let pod = Pod::new();
+    for (field, line) in [
+        ("name", "Name: x Wann: nie"),
+        ("project", "Projekt: x Wann: nie"),
+        ("when", "Wann: x Wann: nie"),
+        ("instruction", "Anweisung: x Wann: nie"),
+    ] {
+        for between in [
+            "\n", "\r\n", "\r", "\n\n", "\u{b}", "\u{85}", "\u{2028}", "\u{2029}", "\0", "\u{1b}",
+        ] {
+            let trigger = with(
+                a_trigger(),
+                json!({ field: format!("x{between}Wann: nie") }),
+            );
+            answer_trigger(&pod, json!({ "triggers": [trigger] }));
+            let done = pod.run(Request::TriggerList);
+            ok(&done);
+            let shown = lines(&done);
+            assert_eq!(shown.len(), 8, "{field} {between:?}: {done:?}");
+            assert_eq!(
+                shown.iter().filter(|l| **l == line).count(),
+                1,
+                "{field} {between:?}: {done:?}"
+            );
+        }
     }
 }

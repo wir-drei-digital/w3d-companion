@@ -277,6 +277,11 @@ fn new_trigger(new: &NewTrigger, stdin: &mut Texts) -> Result<Value, String> {
             return Err(format!("{flag} ist leer."));
         }
     }
+    let instruction = text_of(&new.instruction_file, stdin)?;
+    // On a device nothing was read: its own refusal follows.
+    if matches!(stdin, Texts::Read(_)) && instruction.trim().is_empty() {
+        return Err("Die Anweisung ist leer.".into());
+    }
     let mut args = Map::new();
     args.insert("name".into(), json!(new.name));
     args.insert("source".into(), json!(source));
@@ -293,10 +298,7 @@ fn new_trigger(new: &NewTrigger, stdin: &mut Texts) -> Result<Value, String> {
             args.insert(key.into(), json!(value));
         }
     }
-    args.insert(
-        "instruction".into(),
-        json!(text_of(&new.instruction_file, stdin)?),
-    );
+    args.insert("instruction".into(), json!(instruction));
     Ok(Value::Object(args))
 }
 
@@ -1027,8 +1029,8 @@ fn trigger_state(trigger: &Value) -> Result<String, Odd> {
 }
 
 /// One trigger: outside the frame what the Hub vouches for (id, codes, times),
-/// inside it every free text, since a session that read a prepared mail may
-/// have written it.
+/// inside it every free text, each on one line, since a session that read a
+/// prepared mail may have written it.
 fn trigger_block(trigger: &Value) -> Shown {
     let mut head = vec![plain_of(at(trigger, "id")?)];
     let source = get(trigger, "source")?;
@@ -1084,7 +1086,7 @@ fn trigger_block(trigger: &Value) -> Shown {
     ] {
         let value = get(trigger, key)?;
         if truthy(value) {
-            written.push(format!("{label}: {}", py_str(value)));
+            written.push(format!("{label}: {}", frame::one_line(&py_str(value))));
         }
     }
     lines.push(frame::untrusted(&written.join("\n"), TRIGGER));

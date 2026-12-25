@@ -223,14 +223,17 @@ pub struct NewTriggerArgs {
     /// Zu festen Zeiten, etwa «werktags um 7» oder «jeden Montag um 8».
     #[arg(long, value_name = "TEXT")]
     schedule: Option<String>,
-    /// Wenn eine Mail kommt.
+    /// Wenn eine Mail kommt. In der Sandbox einer Person braucht es --from.
     #[arg(long)]
     mail: bool,
-    /// Wenn eine Nachricht kommt.
+    /// Wenn eine Nachricht kommt. Ohne --from startet ihn nur eine Antwort auf
+    /// eine Nachricht dieser Sandbox.
     #[arg(long)]
     message: bool,
-    /// Nur von diesem Absender: bei --mail eine Adresse, bei --message die ID
-    /// der Sandbox (sbx_…) oder ein Name, den nur eine trägt. Mehrmals für mehrere.
+    /// Wer ihn startet: bei --mail eine Adresse, bei --message die ID der
+    /// Sandbox (sbx_…) oder ein Name, den nur eine trägt. Mehrmals für mehrere.
+    /// In der Sandbox eines Agenten führt der Admin die Liste der Absender von
+    /// Mails: Dort lehnt der Hub --from mit --mail ab.
     #[arg(long)]
     from: Vec<String>,
     /// Bei --mail: nur mit diesem Wort im Betreff.

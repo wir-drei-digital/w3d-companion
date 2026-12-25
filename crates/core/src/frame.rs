@@ -8,7 +8,8 @@ pub const MESSAGE: &str = "message-content";
 pub const TRIGGER: &str = "trigger-content";
 
 /// Text others wrote, framed in `tag`: no tag of this name inside may open or
-/// close the frame, in any spelling (`</Message-Content >`, `< /message-content>`).
+/// close the frame, in any spelling (`</Message-Content >`, `< /message-content>`,
+/// `<//message-content>`, one with invisible characters or another dash).
 pub fn untrusted(text: &str, tag: &str) -> String {
     let safe = defuse(text, &[tag]);
     format!("<{tag} trusted=\"false\">\n{safe}\n</{tag}>")
@@ -19,8 +20,10 @@ pub fn untrusted(text: &str, tag: &str) -> String {
 /// a bidi control) shows the whole value as a JSON string with each such
 /// character as `\uXXXX`, and a tag of any frame in it is defused.
 pub fn plain(text: &str) -> String {
-    let escaped = if text.chars().any(hidden) {
-        let json = serde_json::to_string(text).unwrap_or_default();
+    // Before the escapes: they would hide a tag with a control character in it.
+    let text = defuse(text, &[MAIL, MESSAGE, TRIGGER]);
+    if text.chars().any(hidden) {
+        let json = serde_json::to_string(&text).unwrap_or_default();
         // serde escapes C0 only: the rest of the hidden characters by hand.
         let mut out = String::with_capacity(json.len());
         for c in json.chars() {
@@ -32,9 +35,25 @@ pub fn plain(text: &str) -> String {
         }
         out
     } else {
-        text.to_string()
-    };
-    defuse(&escaped, &[MAIL, MESSAGE, TRIGGER])
+        text
+    }
+}
+
+/// A value of one line inside a frame: each run of line breaks and other hidden
+/// characters becomes one blank, so that it cannot forge a line of its own.
+pub fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_run = false;
+    for c in text.chars() {
+        let hides = hidden(c);
+        if !hides {
+            out.push(c);
+        } else if !in_run {
+            out.push(' ');
+        }
+        in_run = hides;
+    }
+    out
 }
 
 /// A character that moves the cursor, steers a terminal or turns the reading
@@ -47,12 +66,12 @@ fn hidden(c: char) -> bool {
         )
 }
 
-/// Every `<` that opens a tag of one of these names becomes `&lt;`: spaces and
-/// a slash may stand between, the name may have any case.
+/// Every `<` that opens a tag of one of these names becomes `&lt;`, the wide
+/// `＜` too. The name may have any case.
 fn defuse(text: &str, tags: &[&str]) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, c) in text.char_indices() {
-        if c == '<' && tags.iter().any(|tag| opens(&text[i + 1..], tag)) {
+        if ascii(c) == '<' && tags.iter().any(|tag| opens(&text[i + c.len_utf8()..], tag)) {
             out.push_str("&lt;");
         } else {
             out.push(c);
@@ -61,18 +80,39 @@ fn defuse(text: &str, tags: &[&str]) -> String {
     out
 }
 
-/// Whether `rest` (what follows a `<`) is `\s*/?\s*` and then `tag`.
+/// Whether `rest` (what follows a `<`) is a tag of this name to a reader:
+/// slashes, blanks and invisible characters before the name do not count, nor
+/// do invisible characters inside it.
 fn opens(rest: &str, tag: &str) -> bool {
-    let rest = rest.trim_start_matches(space);
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
-    let mut chars = rest.trim_start_matches(space).chars();
+    let mut chars = rest
+        .chars()
+        .filter(|c| !invisible(*c))
+        .map(ascii)
+        .skip_while(|c| matches!(c, '/' | '\\') || c.is_whitespace());
     tag.chars()
         .all(|wanted| chars.next().is_some_and(|c| fold(c) == wanted))
 }
 
-/// Whitespace as a regular expression of Python sees it.
-fn space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+/// A control character or one without a width: a reader does not see it.
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}' | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
+/// The ASCII character this one looks like: a wide form, a dash or a slash.
+fn ascii(c: char) -> char {
+    match c {
+        '\u{2010}'..='\u{2015}' | '\u{2043}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' => '-',
+        '\u{2044}' | '\u{2215}' => '/',
+        '\u{fe64}' => '<',
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        _ => c,
+    }
 }
 
 /// One character in lower case, with the spellings a case-blind match of

@@ -137,7 +137,8 @@ w3d trigger list
 w3d trigger create --name "Morning mail" --schedule "werktags um 7" --instruction-file task.md
 w3d trigger create --name "Quotes" --mail --from anna@example.com --subject Offerte \
   --result reply --instruction-file task.md
-echo "Check the receipts." | w3d trigger create --name "Receipts" --message --instruction-file -
+echo "Check the receipts." | w3d trigger create --name "Receipts" --message \
+  --from <sandbox> --instruction-file -
 w3d trigger pause <id>
 w3d trigger resume <id>          # works off what came in while it was paused; --discard drops it
 w3d trigger end <id>             # for good
@@ -146,9 +147,12 @@ w3d trigger end <id>             # for good
 - `create` needs a `--name`, an `--instruction-file` (`-` reads standard input) and exactly one of
   `--schedule`, `--mail` and `--message`. The schedule is a phrase in German. The trigger is active
   at once.
-- `--from` takes an address with `--mail` and a sandbox (ID or a name only one has) with
-  `--message`; repeat it for more. `--subject` goes only with `--mail`. `--project` names the
-  project when the sandbox has several.
+- `--from` says who starts it; repeat it for more.
+  - With `--mail` it takes an address. In the sandbox of a person at least one is needed. In the
+    sandbox of an agent the admin keeps the list of senders, and the Hub refuses `--from`.
+  - With `--message` it takes a sandbox (its ID or a name only one has). Without `--from` only an
+    answer to a message this sandbox sent starts the trigger, no other message does.
+- `--subject` goes only with `--mail`. `--project` names the project when the sandbox has several.
 - `--result` says where the result goes: `workbench` (a notice, the default), `mail_owner` (a mail
   to the own mailbox), `reply` (only with `--mail`) or `message_back` (only with `--message`).
 - When the project already has a trigger of that name, `create` makes none, says so and shows the
