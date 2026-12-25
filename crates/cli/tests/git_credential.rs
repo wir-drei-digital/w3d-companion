@@ -92,7 +92,7 @@ fn the_help_does_not_list_it() {
 
 /// Ctrl-C at `git pull` reaches the helper too, and so does a SIGTERM to the
 /// whole group. It goes on, or a renewal the Hub already counted would never
-/// reach the keychain.
+/// reach the keychain. SIGQUIT and SIGKILL still end it.
 #[cfg(unix)]
 #[test]
 fn what_stops_git_does_not_stop_it_halfway() {

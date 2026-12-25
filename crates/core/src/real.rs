@@ -347,8 +347,9 @@ impl Browser for SystemBrowser {
 
 /// From here on Ctrl-C, a closed terminal and a SIGTERM no longer end this
 /// process. For the credential helper: they reach it together with the git that
-/// started it. It ends by itself: its input ends with git, and the wait for the
-/// lock and the renewal are bounded.
+/// started it. As a rule it ends by itself: its input ends with git, and the
+/// wait for the lock and each request have a time limit. The keychain has none
+/// (a prompt of the system may stay open), nor has the lookup of a name.
 #[cfg(unix)]
 pub fn ignore_interrupts() {
     // SAFETY: SIG_IGN runs no code of ours in a signal handler.

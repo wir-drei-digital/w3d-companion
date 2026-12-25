@@ -36,9 +36,10 @@ pub const CLIENT_NAME: &str = "w3d";
 /// What the Hub asks after `slow_down` when it names no number.
 pub const DEFAULT_SLOW_DOWN: u64 = 10;
 
-/// How long one exchange with the cloud under the lock may take. A renewal
-/// tries twice at most: both fit into the minute the Hub still takes the token
-/// before, and into the wait of others for the lock (`lock::LOCK_WAIT`).
+/// How long one exchange with the cloud under the lock may take, the lookup of
+/// the name aside, which has no limit. A renewal tries twice at most: both
+/// limits together fit into the minute the Hub still takes the token before, and
+/// into the wait of others for the lock (`lock::LOCK_WAIT`).
 pub const RENEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A device code that waits for its confirmation. Only in memory.

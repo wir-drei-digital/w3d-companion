@@ -8,8 +8,9 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// How long a call waits for another one that holds the lock. Longer than both
-/// tries of a renewal under the lock may take (`cloud::RENEW_TIMEOUT`).
+/// How long a call waits for another one that holds the lock. Longer than the
+/// limits of both tries of a renewal together (`cloud::RENEW_TIMEOUT`); a slow
+/// lookup of the name or an open prompt of the keychain can hold it longer.
 pub const LOCK_WAIT: Duration = Duration::from_secs(45);
 
 pub(crate) const BUSY: &str = "Ein anderes Programm erneuert gerade die Anmeldung an der Cloud, versuche es in einer Minute noch einmal.";

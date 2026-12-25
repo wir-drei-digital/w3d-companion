@@ -183,7 +183,8 @@ git config:
   The `username` is the same for everyone and keeps a `credential.username` of yours out of it.
 - `followRedirects = false` keeps git at this host: git follows a redirect before it signs in, so your
   own credential helper would sign you in at whatever server the redirect names, and a clone or push
-  would go there.
+  would go there. A more specific setting of yours wins over this line, such as
+  `http.https://git.cloud.example.com/icm_1.git.followRedirects=true`.
 - The cloud takes only commits with the address of your account. When it does not name that address,
   the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now. A
   name or address that a git template of yours put there stays; with another address `w3d` says that

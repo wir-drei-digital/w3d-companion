@@ -416,7 +416,8 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
         }
         CloudCmd::GitCredential { cloud, action } => {
             // The Hub replaces the sign-in on each renewal: once it answered,
-            // the answer has to reach the keychain, whatever stops git.
+            // the answer has to reach the keychain. So Ctrl-C, a closed
+            // terminal and a SIGTERM do not end it; SIGQUIT and SIGKILL do.
             ignore_interrupts();
             let answer = app.git_credential(
                 action.as_deref().unwrap_or_default(),
