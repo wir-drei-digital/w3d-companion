@@ -1,5 +1,5 @@
-# Example ICM for tests and to look at, with each kind of tool: sign-in in the
-# browser, sign-in with a key, and a tool the ICM brings itself. Guide:
+# Example workspace for tests and to look at, with each kind of tool: sign-in in the
+# browser, sign-in with a key, and a tool the workspace brings itself. Guide:
 # docs/manifest.md.
 schema = 1
 
@@ -34,7 +34,7 @@ configure = { "base-url" = "https://crm.example.ch" }
 
 [tool.icm-pim]
 title = "Mail und Kalender"
-description = "Vom ICM mitgebracht"
+description = "Vom Workspace mitgebracht"
 bin = "icm-pim"
 source = { type = "icm" }
 auth = { type = "none" }

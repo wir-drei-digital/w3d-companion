@@ -1,9 +1,10 @@
 # w3d-companion
 
 The open-source companion of wirdrei.digital for your own machine: the command `w3d` and a small
-window for an ICM (a workspace of folders that an AI agent works in). For the CLIs of an ICM it shows which version is
-installed, whether an update waits and whether the tool is signed in, and it installs, updates and
-signs in with one click or one command. It also connects the machine to the cloud.
+window for a workspace: a folder that an AI agent works in, with an [`icm.toml`](#the-manifest) that
+names its command line tools (commands, files and JSON call it `icm`). For these CLIs it shows which
+version is installed, whether an update waits and whether the tool is signed in, and it installs,
+updates and signs in with one click or one command. It also connects the machine to the cloud.
 
 Two faces on one core:
 
@@ -80,30 +81,30 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 
 | Command | What |
 |---|---|
-| `w3d icm use <folder>` | remembers the ICM in this folder; without an [`icm.toml`](#the-manifest) it has no tools |
-| `w3d status [--json]` | ICM, cloud and per tool: installed, version, target, update, sign-in, hints |
+| `w3d icm use <folder>` | remembers the workspace in this folder; without an [`icm.toml`](#the-manifest) it has no tools |
+| `w3d status [--json]` | workspace, cloud and per tool: installed, version, target, update, sign-in, hints |
 | `w3d install <tool>` or `--all` `[--pinned]` | fetches the release, checks the checksum, puts the program into `~/.icm/bin`, runs `configure` |
 | `w3d update <tool>` or `--all` | the same to the target version, never down |
 | `w3d login <tool>` | `browser`: starts the sign-in of the CLI. `key`: reads the key from standard input (`pbpaste \| w3d login twentycrm`) |
 | `w3d logout <tool>` | signs out |
 | `w3d cloud connect <address>` | opens the cloud in the browser; you confirm «Diesen Laptop verbinden?» and the browser comes back to `w3d` on 127.0.0.1 |
-| `w3d cloud connect --code <address>` | connects with a code you confirm in the cloud, for a machine without a browser; the cloud then names neither you nor the ICMs |
+| `w3d cloud connect --code <address>` | connects with a code you confirm in the cloud, for a machine without a browser; the cloud then names neither you nor the workspaces |
 | `w3d cloud status [--json]` | the connection: address, person, this machine's name, browser or code |
 | `w3d cloud disconnect` | signs this machine out at the cloud and forgets the token; says so when the cloud cannot be reached |
-| `w3d cloud icms [--json]` | the ICMs of the cloud, with the HTTPS remote of each one's git |
-| `w3d cloud fetch <icm> <folder> [--json]` | clones the ICM from its own git remote into an empty or new folder and makes it the current ICM (see [Fetching an ICM](#fetching-an-icm)) |
+| `w3d cloud workspaces [--json]` | the workspaces of the cloud, with the HTTPS remote of each one's git |
+| `w3d cloud fetch <workspace> <folder> [--json]` | clones the workspace from its own git remote into an empty or new folder and makes it the current workspace (see [Fetching a workspace](#fetching-a-workspace)) |
 | `w3d mail folders\|list\|search\|read\|mark\|draft\|send` | the mailbox of the sandbox, through the Hub; `send` sends where the Hub allows it and leaves a draft otherwise |
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
 | `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
 | `w3d trigger list\|create\|pause\|resume\|end` | triggers that start the agent of the sandbox at set times, on a mail or on a message (see [Triggers](#triggers)) |
-| `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which ICM |
+| `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which workspace |
 | `w3d version` | the version, the same line as `w3d --version`; touches nothing |
 
 `--json` prints one line of JSON. Exit codes: `0` done, `1` refused or failed (reason on stderr),
 `2` wrong call, `3` the Hub cannot be reached or the access of the sandbox is missing or broken.
 The settings lie in `<config dir>/w3d/config.json` (on a Mac `~/Library/Application Support/w3d/`);
 the sign-in at the cloud (its refresh token) lies in the keychain on macOS and Windows and in a file on
-Linux. The access token of the cloud lives only in memory; the git of an ICM from the cloud gets one
+Linux. The access token of the cloud lives only in memory; the git of a workspace from the cloud gets one
 when it asks. An empty `cloud.lock` beside the settings lets only one program renew the sign-in at a
 time.
 
@@ -136,9 +137,9 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
 - On a device `mail`, `contacts`, `message` and `trigger` are refused for now.
 
 `whoami` has a local part that needs no network and a cloud part. In a sandbox the local part is
-the access file and the ICM whose folder holds the current folder (searched upward for `icm.toml`
-or `_system/icm.toml`, the only mark there, so an ICM without a manifest is not found); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
-agent account and the harness. On a device the local part is the name of the machine and the ICM
+the access file and the workspace whose folder holds the current folder (searched upward for `icm.toml`
+or `_system/icm.toml`, the only mark there, so a workspace without a manifest is not found); the Hub names the kind (`run`, `person`, `agent`), the sandbox, the person or
+agent account and the harness. On a device the local part is the name of the machine and the workspace
 chosen with `icm use`; the connection names the kind (`app` signed in in the browser, `runner`
 connected by code, `none` without sign-in) and the person. A cloud that cannot be reached is one
 line and exit 0; `--offline` asks nothing over the network. With `--json` one line:
@@ -150,12 +151,12 @@ line and exit 0; `--offline` asks nothing over the network. With `--json` one li
 `cloud.state` is `connected`, `not_connected`, `unreachable`, `revoked`, `expired`, or `null` when
 `--offline` did not ask. Fields that do not apply are `null`.
 
-### Fetching an ICM
+### Fetching a workspace
 
-`w3d cloud fetch` clones only an ICM from the list of the cloud, with the `git` of the system, only
-over `https://` and with the remote after `--`. Where the ICM lies decides who signs in:
+`w3d cloud fetch` clones only a workspace from the list of the cloud, with the `git` of the system, only
+over `https://` and with the remote after `--`. Where the workspace lies decides who signs in:
 
-- **In the connected cloud.** The cloud at `https://cloud.example.com` serves its ICMs at
+- **In the connected cloud.** The cloud at `https://cloud.example.com` serves its workspaces at
   `https://git.cloud.example.com/<icm>.git`. For exactly this host `w3d` hands git the app's own
   token, so there is no password to type, and plain `git pull` and `git push` work in the clone
   afterwards. This needs a sign-in in the browser; a connection by code gets no token for git.
@@ -163,7 +164,7 @@ over `https://` and with the remote after `--`. Where the ICM lies decides who s
   of the git host). `w3d` has no part in it and proxies nothing. From the window git runs with
   `GIT_TERMINAL_PROMPT=0`.
 
-For an ICM of the cloud these lines stand in `.git/config` of the clone, and nothing in your global
+For a workspace of the cloud these lines stand in `.git/config` of the clone, and nothing in your global
 git config:
 
 ```ini
@@ -194,7 +195,7 @@ git config:
   the `[user]` lines are missing, and `w3d` says that your own changes will be refused for now. A
   name or address that a git template of yours put there stays; with another address `w3d` says that
   the cloud refuses your changes.
-- The line names the `w3d` that fetched the ICM (the window names `~/.icm/bin/w3d`). If you move the
+- The line names the `w3d` that fetched the workspace (the window names `~/.icm/bin/w3d`). If you move the
   program, change the line.
 - **How it ends:** `w3d cloud disconnect` on this machine, or ending the device in the cloud. After
   that the helper has no token to give and says how to connect again. The files of the clone stay.
@@ -237,8 +238,8 @@ w3d trigger end <id>             # for good
 
 ## The manifest
 
-An ICM names its CLIs in `icm.toml` at its root or under `_system/`. How to write one:
-[`docs/manifest.md`](docs/manifest.md). The file is optional: an ICM without it is chosen, fetched and
+A workspace names its CLIs in `icm.toml` at its root or under `_system/`. How to write one:
+[`docs/manifest.md`](docs/manifest.md). The file is optional: a workspace without it is chosen, fetched and
 shown like any other, under the name of its folder and without tools, and `w3d` says so in one
 sentence. It is read anew on each call, so a `git pull` that brings one is enough. A file that is there
 but broken is an error.
@@ -251,7 +252,7 @@ A manifest is untrusted input, so it can only ask for what these rules allow
   with the value as one argument, and `config set <auth.key>` with the key on standard input. The
   setting name and the value are checked (a value never starts with `-` and holds no control
   character); `auth.status`, `auth.set` and the like are no longer read.
-- These commands run only on a plain program (no link) in `~/.icm/bin` or in the old ICM folder
+- These commands run only on a plain program (no link) in `~/.icm/bin` or in the old folder of the workspaces
   (`~/Library/Application Support/icm/`), never on `w3d` itself. There is no search across the
   path.
 - `github-release` is fetched only from the owner `wir-drei-digital`.
@@ -268,7 +269,7 @@ cd app && npm test && npm run build
 ```
 
 No test touches the network, a real CLI, the keychain, the real home or the real path. The tests of
-fetching an ICM start the `git` and the `openssl` of the machine, with a home and a config of their
+fetching a workspace start the `git` and the `openssl` of the machine, with a home and a config of their
 own and a cloud on 127.0.0.1. Run them with a plain `cargo test`: it also builds the small program
 they use as the helper (`crates/core/examples/credential_child.rs`). The core
 runs against fakes of its traits and a small test program (`crates/core/tests/fixtures/fakecli`);
@@ -299,17 +300,17 @@ values are tokens at the top of `app/src/app.css`; the components use only the r
 
 ## What the first slice does not do
 
-- No sync of an ICM with the cloud by itself (you run `git pull` and `git push`), no messages from a
+- No sync of a workspace with the cloud by itself (you run `git pull` and `git push`), no messages from a
   device, no service in the background.
-- A machine connected by code sees no list of ICMs and fetches none (the code gives a runner token,
+- A machine connected by code sees no list of workspaces and fetches none (the code gives a runner token,
   which `GET /api/icms` and the git of the cloud refuse).
 - Sign-in at the cloud goes through the browser (loopback with PKCE, `/connect/device`). It has
   not been run end to end against a real cloud yet.
 - Neither the app nor `w3d` updates itself. The app has no installer to download yet, and nothing is
   signed (macOS and Windows warn on the first start).
-- Tools in Python (`icm-pim`, `board`, `stacks`) are not installed; they show as «vom ICM
+- Tools in Python (`icm-pim`, `board`, `stacks`) are not installed; they show as «vom Workspace
   mitgebracht», without buttons.
-- One ICM at a time. The config has room for more.
+- One workspace at a time. The config has room for more.
 - One account per tool, the default account of the CLI. A tool takes one key in the window.
 - Not checked yet: a build and run on Windows (the core has tests for its paths and names there),
   sign-in of `m365` and `bexio` through the app with a real account.

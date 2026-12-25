@@ -1,16 +1,16 @@
 # The manifest `icm.toml`
 
-An ICM names its CLIs in one file, `icm.toml`. `w3d` and the window read it to show each tool with
-version, update and sign-in, and to install, update and sign in. It lies at the root of the ICM, or at
+A workspace names its CLIs in one file, `icm.toml`. `w3d` and the window read it to show each tool with
+version, update and sign-in, and to install, update and sign in. It lies at the root of the workspace, or at
 `_system/icm.toml`; the one at the root counts first.
 
-The file is optional. An ICM without it has the name of its folder and no tools, and `w3d status` and the
+The file is optional. A workspace without it has the name of its folder and no tools, and `w3d status` and the
 window say so in one sentence. `w3d install` and `w3d update` then have nothing to do (exit 0); with a
 named tool they, `w3d login` and `w3d logout` end with exit 1 and start nothing. Only where nobody chose
-a folder, in a sandbox of the cloud, does `w3d whoami` look for the file to find the ICM.
+a folder, in a sandbox of the cloud, does `w3d whoami` look for the file to find the workspace.
 
 Without `[icm] version`, or without a manifest, the version is the first line of the file `VERSION` at
-the root of the ICM (never `_system/VERSION`): up to 64 letters, digits, `.`, `-`, `+` or `_`. Anything
+the root of the workspace (never `_system/VERSION`): up to 64 letters, digits, `.`, `-`, `+` or `_`. Anything
 else counts as no version.
 
 A manifest that is there but cannot be used is an error, never «no tools»: broken TOML, a newer `schema`, a
@@ -61,13 +61,13 @@ tool).
 |---|---|
 | `schema` | The version of this format. Today `1`. A newer number is refused with the sentence that the app is too old. Without it, `w3d` reads schema 1 and says so as a hint |
 | `[icm] name` | Shown at the top of the window and in `w3d status` |
-| `[icm] version` | The version of the ICM, shown next to its name. It wins over the file `VERSION`; leave it out when the ICM has one |
+| `[icm] version` | The version of the workspace, shown next to its name. It wins over the file `VERSION`; leave it out when the workspace has one |
 | `[tool.<id>]` | One tool. The `<id>` is what `w3d install <id>` and `w3d login <id>` take |
 | `title` | Name in the list. Without it, the id |
 | `description` | One line under the name |
 | `bin` | Name of the program, a plain file name. On Windows `.exe` is added |
-| `version` | The version this ICM is tested with. Without it, the newest release is the target, asked at most every six hours per tool; without network the last answer counts |
-| `source.type` | `github-release`: `w3d` installs it from GitHub. `icm`: the ICM brings it itself; `w3d` and the window only show it and never start it |
+| `version` | The version this workspace is tested with. Without it, the newest release is the target, asked at most every six hours per tool; without network the last answer counts |
+| `source.type` | `github-release`: `w3d` installs it from GitHub. `icm`: the workspace brings it itself; `w3d` and the window only show it and never start it |
 | `source.repo` | `owner/name` on GitHub, for `github-release`. Only the owner `wir-drei-digital` is accepted |
 | `source.project` | The name in the release files, if it is not `bin` |
 | `auth.type` | `browser`, `key` or `none` |
@@ -115,7 +115,7 @@ Our CLIs follow one pattern, and `w3d` relies on it:
 
 ## What a manifest may do, and what not
 
-A manifest is untrusted input: it can come with any ICM folder. So `w3d` and the window hold to
+A manifest is untrusted input: it can come with any workspace. So `w3d` and the window hold to
 these rules, whatever the file says.
 
 - **A manifest names settings and values, never arguments.** The commands are fixed in `w3d`
@@ -125,18 +125,18 @@ these rules, whatever the file says.
   it cannot pass as an option or break a line; it is never handed to a shell. A key goes on standard
   input only. Without this, `bin = "m365"` with `auth.status = ["mail", "send", …]` could send mail on a
   status read.
-- **Commands run only on our programs.** These commands run only on a program that lies in `~/.icm/bin` (Windows `%USERPROFILE%\.icm\bin`) or in the old ICM folder
+- **Commands run only on our programs.** These commands run only on a program that lies in `~/.icm/bin` (Windows `%USERPROFILE%\.icm\bin`) or in the old folder of the workspaces
   (`~/Library/Application Support/icm/` on a Mac). There is no search across the path: a `bin` that
   lies anywhere else, or a link in one of these folders, counts as not installed, and nothing of it
   is started. `bin` is never `w3d` itself.
 - **Releases only from us.** `github-release` takes only the owner `wir-drei-digital`. A tool with
   another owner shows as «nicht lesbar» with its reason and gets no buttons.
-- **`source.type = "icm"` is shown, never started.** Such a tool shows as «vom ICM mitgebracht».
-  If it names a sign-in, the row says «Die Anmeldung prüft das ICM selbst.» `w3d` neither asks for
+- **`source.type = "icm"` is shown, never started.** Such a tool shows as «vom Workspace mitgebracht».
+  If it names a sign-in, the row says «Die Anmeldung prüft der Workspace selbst.» `w3d` neither asks for
   its version nor for its sign-in.
 - **Never older in front of newer.** An installed version newer than `version` shows as «neuer als
   die geprüfte Version …» and is never downgraded on its own. The same holds for a newer program in
-  the old ICM folder: `install` and `install --all` do not put an older copy in front of it. Only
+  the old folder of the workspaces: `install` and `install --all` do not put an older copy in front of it. Only
   `w3d install <id> --pinned` sets the version of the manifest on purpose.
 - **One sign-in in the browser at a time.** A second one is refused with a sentence while one runs.
 
@@ -145,6 +145,6 @@ these rules, whatever the file says.
 - Programs go to `~/.icm/bin` (Windows `%USERPROFILE%\.icm\bin`). `w3d` puts this folder in front of
   the path: on Mac and Linux with one marked line appended to the profile of the shell, on Windows in
   the path of the user. It says what it did and never adds it twice.
-- A program in the old ICM folder works where it is and shows as «funktioniert (alter
-  ICM-Ordner)». «Nach ~/.icm/bin holen» (or `w3d install <id>`) puts a copy into `~/.icm/bin`; the
+- A program in the old folder of the workspaces works where it is and shows as «funktioniert (alter
+  Ordner der Workspaces)». «Nach ~/.icm/bin holen» (or `w3d install <id>`) puts a copy into `~/.icm/bin`; the
   old folder is never touched.
