@@ -1,10 +1,11 @@
 # w3d-companion
 
 The open-source companion of wirdrei.digital for your own machine: the command `w3d` and a small
-window for a workspace: a folder that an AI agent works in, with an [`icm.toml`](#the-manifest) that
-names its command line tools (commands, files and JSON call it `icm`). For these CLIs it shows which
-version is installed, whether an update waits and whether the tool is signed in, and it installs,
-updates and signs in with one click or one command. It also connects the machine to the cloud.
+window for a workspace: a folder that an AI agent works in (commands, files and JSON call it `icm`).
+A workspace can name its command line tools in an [`icm.toml`](#the-manifest). For these CLIs the
+companion shows which version is installed, whether an update waits and whether the tool is signed in,
+and it installs, updates and signs in with one click or one command. It also connects the machine to
+the cloud.
 
 Two faces on one core:
 

@@ -16,7 +16,7 @@ use w3d_core::real::UreqHttp;
 
 pub const HUB: &str = "https://cloud.example.com";
 pub const GIT_HOST: &str = "git.cloud.example.com";
-pub const READ_ONLY: &str = "Du hast auf dieses ICM nur Lesezugriff.";
+pub const READ_ONLY: &str = "Du hast auf diesen Workspace nur Lesezugriff.";
 
 /// What the git of the cloud does with a request that is signed in.
 #[derive(Clone, Copy, PartialEq)]
