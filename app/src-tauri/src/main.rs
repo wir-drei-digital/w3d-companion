@@ -224,13 +224,15 @@ fn main() {
     if let Some(note) = &note {
         eprintln!("{note}");
     }
+    let git_helper = place::placed_at(&env);
     let core = App::new(
         Box::new(env),
         Box::new(UreqHttp::default()),
         Box::new(ProcessRunner),
         Box::new(KeyringSecrets),
     )
-    .with_browser(Box::new(SystemBrowser));
+    .with_browser(Box::new(SystemBrowser))
+    .with_git_helper(git_helper);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(core))

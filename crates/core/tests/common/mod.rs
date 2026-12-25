@@ -1,6 +1,9 @@
 //! Fakes of the ports for the tests: a temporary home, scripted HTTP, a
 //! recording runner over `fixtures/fakecli`, an in-memory keychain.
 #![allow(dead_code)]
+#[cfg(unix)]
+pub mod git;
+
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};

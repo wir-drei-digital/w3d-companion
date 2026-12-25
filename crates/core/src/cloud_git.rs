@@ -4,13 +4,14 @@
 //! own affair.
 //!
 //! git gets the token through a credential helper: `w3d cloud git-credential`,
-//! which reads and answers git's credential protocol (`gitcredentials(7)`).
+//! which `cloud_fetch` writes into the config of the clone and nowhere else.
 //! The token is made anew for each call of git and stands in no file, no
 //! argument and no message; it goes only to the standard output git reads.
 use crate::cloud::{self, Refresh};
-use crate::ports::Secret;
+use crate::ports::{Os, Secret};
 use crate::{lock, App, Error};
 use std::io::Read;
+use std::path::Path;
 
 /// The user the git of the cloud expects; the password is the token.
 const USER: &str = "w3d";
@@ -42,8 +43,38 @@ pub fn is_own_remote(origin: &str, remote: &str) -> bool {
         .is_some_and(|(protocol, host)| is_own(origin, protocol.as_bytes(), host.as_bytes()))
 }
 
+/// `text` as one word for sh, whatever stands in it.
+fn sh_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// The two settings `git clone -c` writes into the config of the clone: the
+/// first one, empty, drops every helper of the system for this host, so none
+/// ever stores the token; the second one names `program`. `None` when `program`
+/// is no existing file with an absolute path of plain text.
+pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 2]> {
+    let key = format!("credential.https://{}.helper", git_host(origin)?);
+    if !program.is_absolute() || !program.is_file() {
+        return None;
+    }
+    let mut path = program.to_str()?.to_string();
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    if os == Os::Windows {
+        // git runs the line with its own sh.
+        path = path.replace('\\', "/");
+    }
+    let line = format!(
+        "!{} cloud git-credential --cloud {}",
+        sh_quoted(&path),
+        sh_quoted(origin)
+    );
+    Some([format!("{key}="), format!("{key}={line}")])
+}
+
 /// Why the helper gives git no token, each with one sentence that says what to
-/// do.
+/// do. `cloud_fetch` finds the same sentence in what git printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
     NotConnected,
@@ -57,6 +88,16 @@ pub(crate) enum Stop {
 }
 
 impl Stop {
+    pub(crate) const ALL: [Stop; 7] = [
+        Stop::NotConnected,
+        Stop::Expired,
+        Stop::Revoked,
+        Stop::ByCode,
+        Stop::Unreachable,
+        Stop::Busy,
+        Stop::NoSignIn,
+    ];
+
     pub(crate) fn sentence(self, origin: &str) -> String {
         match self {
             Stop::NotConnected => format!(
@@ -208,5 +249,23 @@ impl App {
             Refresh::Revoked => Err(Stop::Revoked),
             Refresh::Unreachable(_) => Err(Stop::Unreachable),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_windows_the_path_is_written_for_the_sh_of_git() {
+        // A file with a backslash in its name stands for a path of Windows.
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(r"Anna Muster\w3d.exe");
+        std::fs::write(&program, "fake").unwrap();
+        let [reset, line] =
+            clone_settings(Os::Windows, &program, "https://cloud.example.com").unwrap();
+        assert_eq!(reset, "credential.https://git.cloud.example.com.helper=");
+        assert!(!line.contains('\\'), "{line}");
+        assert!(line.contains("/Anna Muster/w3d.exe' cloud git-credential"));
     }
 }

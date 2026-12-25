@@ -98,6 +98,12 @@ fn file_name(os: Os) -> &'static str {
     }
 }
 
+/// Where `place_cli` puts `w3d`. A clone from the cloud asks the program there
+/// for its token: the window itself is no command.
+pub fn placed_at(env: &dyn Env) -> PathBuf {
+    bin_dir(env).join(file_name(env.os()))
+}
+
 /// The version of the `w3d` at `program`, from `w3d --version`. `None` when it
 /// does not say one (then it is taken as older and replaced).
 fn version_of(runner: &dyn Runner, program: &Path) -> Option<semver::Version> {
@@ -136,7 +142,7 @@ pub fn place_cli(env: &dyn Env, runner: &dyn Runner, source: &Path, own: &str) -
         }
     };
     let dir = bin_dir(env);
-    let to = dir.join(file_name(env.os()));
+    let to = placed_at(env);
     if std::fs::read(&to).is_ok_and(|old| old == bytes) {
         return Placed::AlreadyThere {
             to,
@@ -296,6 +302,7 @@ mod tests {
             panic!("copied")
         };
         assert_eq!(to, world.home().join(".icm").join("bin").join("w3d.exe"));
+        assert_eq!(placed_at(&env), to);
     }
 
     #[test]

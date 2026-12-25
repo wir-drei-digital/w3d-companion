@@ -172,13 +172,17 @@ fn main() -> ExitCode {
         eprintln!("{sentence}");
         return ExitCode::from(1);
     }
-    let app = App::new(
+    let mut app = App::new(
         Box::new(RealEnv),
         Box::new(UreqHttp::default()),
         Box::new(ProcessRunner),
         Box::new(KeyringSecrets),
     )
     .with_browser(Box::new(SystemBrowser));
+    // A clone from the cloud asks this very program for its token.
+    if let Ok(program) = std::env::current_exe().and_then(std::path::absolute) {
+        app = app.with_git_helper(program);
+    }
     match run(&app, cli.command) {
         Ok(code) => code,
         Err(error) => {

@@ -1,14 +1,18 @@
-//! Fetching an ICM onto this machine. The Hub only names the candidates
+//! Fetching an ICM onto this machine. The Hub names the candidates
 //! (`GET /api/icms`: name and HTTPS remote of each ICM of the customer); the
-//! clone runs against the ICM's own git remote, with the system's `git` and the
-//! person's own sign-in there (credential helper, SSH agent, the browser prompt
-//! of the git host). `w3d` never asks for, stores or passes on a git password
-//! or token, and proxies nothing.
+//! clone runs against the ICM's own git remote with the system's `git`.
+//!
+//! An ICM in the git of the connected cloud (`cloud_git::is_own_remote`) is
+//! fetched with the sign-in of this machine: the clone gets a credential helper
+//! in its own config, and git asks it for a token on every fetch and push. For
+//! any other server the person's own sign-in there counts (credential helper,
+//! SSH agent, the browser prompt of the git host), and `w3d` has no part in it.
 //!
 //! Only a remote from the Hub's list is cloned, only over `https://`, without a
 //! shell and with the remote after `--`, so it can never be read as an option.
 //! A half clone this call created is removed again; a folder that was not
 //! empty is never touched.
+use crate::cloud_git::{self, Stop};
 use crate::ports::{printable, Command, LineSink, Os};
 use crate::status::IcmInfo;
 use crate::{App, Error};
@@ -31,9 +35,10 @@ pub enum Target {
 
 #[derive(Debug, Clone, Default)]
 pub struct FetchOptions {
-    /// Run from a terminal: git may ask there for a sign-in. From the window
-    /// it may not (`GIT_TERMINAL_PROMPT=0`), so it uses the credential helper
-    /// or fails with a sentence instead of waiting for a prompt nobody sees.
+    /// Run from a terminal: git may ask there for a sign-in at a server that
+    /// is not the connected cloud. From the window it may not
+    /// (`GIT_TERMINAL_PROMPT=0`), so it uses the credential helper or fails
+    /// with a sentence instead of waiting for a prompt nobody sees.
     pub interactive: bool,
     /// Where the lines of git go while it runs; without one, to standard error.
     pub on_line: Option<LineSink>,
@@ -166,15 +171,80 @@ fn clean_up(folder: &Path, before: &Before) {
     }
 }
 
+/// Only the stand-in of the Mac answered, not git itself.
+fn git_is_missing(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    [
+        "xcrun: error",
+        "invalid active developer path",
+        "no developer tools were found",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
+}
+
+/// The sentence for a clone from the git of the connected cloud that failed.
+/// Reads only what git itself says (in English, `LC_ALL=C`) and never shows a
+/// line of it: a server may have written into it.
+fn own_failure(stderr: &str, name: &str, origin: &str, host: &str) -> String {
+    if git_is_missing(stderr) {
+        return GIT_MISSING.into();
+    }
+    if let Some(sentence) = Stop::ALL
+        .iter()
+        .map(|stop| stop.sentence(origin))
+        .find(|sentence| stderr.contains(sentence.as_str()))
+    {
+        return format!("«{name}» ist nicht geholt. {sentence}");
+    }
+    let said: Vec<String> = stderr
+        .lines()
+        .filter(|l| l.starts_with("fatal: ") || l.starts_with("error: "))
+        .map(str::to_lowercase)
+        .collect();
+    let has = |needles: &[&str]| {
+        said.iter()
+            .any(|line| needles.iter().any(|n| line.contains(n)))
+    };
+    if has(&["authentication failed", "returned error: 401"]) {
+        return format!(
+            "Die Cloud hat die Anmeldung dieses Rechners nicht angenommen. Verbinde ihn neu mit «w3d cloud connect {origin}» und hol «{name}» dann noch einmal."
+        );
+    }
+    if has(&[
+        "told us to quit",
+        "could not read username",
+        "could not read password",
+    ]) {
+        return format!(
+            "git hat für «{name}» von w3d keine Anmeldung bekommen. Prüf, ob w3d auf diesem Rechner die neueste Version ist und ob in deinen Einstellungen von git ein credential.username steht."
+        );
+    }
+    if has(&["' not found", "returned error: 403", "returned error: 404"]) {
+        return format!(
+            "Du hast keinen Zugang zu «{name}», oder die Cloud hat dieses ICM nicht mehr. Bitte die Person, die eure Cloud verwaltet, dir Zugang zu geben."
+        );
+    }
+    if has(&["returned error: 429", "returned error: 503", "rate limit"]) {
+        return format!(
+            "Die Cloud ist gerade ausgelastet. Warte einen Moment und hol «{name}» dann noch einmal."
+        );
+    }
+    if has(&["unable to access", "rpc failed", "early eof", "hung up"]) {
+        return format!(
+            "{host} ist gerade nicht erreichbar. Prüf deine Verbindung zum Netz und hol «{name}» dann noch einmal."
+        );
+    }
+    format!(
+        "git konnte «{name}» nicht holen. Was git dazu schreibt, siehst du im Terminal mit: w3d cloud fetch"
+    )
+}
+
 /// The sentence for a clone git ended with an error, read from what it printed.
 fn failure(stderr: &str, name: &str, host: &str) -> String {
     let lower = stderr.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
-    if has(&[
-        "xcrun: error",
-        "invalid active developer path",
-        "no developer tools were found",
-    ]) {
+    if git_is_missing(stderr) {
         return GIT_MISSING.into();
     }
     if has(&[
@@ -224,7 +294,9 @@ fn failure(stderr: &str, name: &str, host: &str) -> String {
 impl App {
     /// Fetches the ICM `which` (its name or id in the Hub's list) with
     /// `git clone` from its own remote, and makes the folder the ICM of the
-    /// app. Only a remote of the list, only over https.
+    /// app. Only a remote of the list, only over https. A clone from the git of
+    /// the connected cloud carries the helper for its token in its own config,
+    /// so `git pull` and `git push` work there afterwards.
     pub fn cloud_fetch(
         &self,
         which: &str,
@@ -281,27 +353,47 @@ impl App {
         };
         let git = find_git(self.env.as_ref()).ok_or_else(|| Error::failed(GIT_MISSING))?;
 
+        let own = self
+            .config()
+            .cloud
+            .map(|c| c.origin)
+            .filter(|origin| cloud_git::is_own_remote(origin, &remote));
+        let mut args = vec!["clone".to_string()];
+        let mut env: Vec<(String, String)> = Vec::new();
+        if own.is_some() || !options.interactive {
+            env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        }
+        if let Some(origin) = &own {
+            for setting in self.helper_settings(origin, &name)? {
+                args.extend(["-c".into(), setting]);
+            }
+            // No window that asks for a password either, and messages in
+            // English for `own_failure`.
+            env.push(("GIT_ASKPASS".into(), String::new()));
+            env.push(("LC_ALL".into(), "C".into()));
+        }
+        args.extend(["--".into(), remote, folder_arg]);
+
         let cancel = Arc::new(AtomicBool::new(false));
         *self.fetch_cancel.lock().expect("fetch lock") = Some(cancel.clone());
         let result = self.runner.run(&Command {
             program: git,
-            args: vec!["clone".into(), "--".into(), remote, folder_arg],
+            args,
             stdin: None,
             stream: true,
             on_line: options.on_line,
             timeout: CLONE_TIMEOUT,
             cancel: Some(cancel.clone()),
-            env: if options.interactive {
-                Vec::new()
-            } else {
-                vec![("GIT_TERMINAL_PROMPT".into(), "0".into())]
-            },
+            env,
         });
         *self.fetch_cancel.lock().expect("fetch lock") = None;
 
         let failed = match result {
             Ok(output) if output.success() => None,
-            Ok(output) => Some(failure(&output.stderr, &name, &host)),
+            Ok(output) => Some(match &own {
+                Some(origin) => own_failure(&output.stderr, &name, origin, &host),
+                None => failure(&output.stderr, &name, &host),
+            }),
             Err(_) if cancel.load(Ordering::SeqCst) => Some(format!(
                 "Das Holen von «{name}» ist abgebrochen. Was git schon geholt hatte, ist wieder weg."
             )),
@@ -322,6 +414,22 @@ impl App {
             )),
             other => other,
         })
+    }
+
+    /// The settings of a clone from the cloud at `origin`, or the sentence that
+    /// the program for them is not there.
+    fn helper_settings(&self, origin: &str, name: &str) -> Result<[String; 2], Error> {
+        let program = self.git_helper.as_deref();
+        program
+            .and_then(|p| cloud_git::clone_settings(self.env.os(), p, origin))
+            .ok_or_else(|| {
+                let place = program
+                    .map(|p| format!(" unter {}", printable(&p.display().to_string())))
+                    .unwrap_or_default();
+                Error::failed(format!(
+                    "Für «{name}» braucht git das Programm w3d, und die App findet es{place} nicht. Starte die App neu, dann legt sie es wieder an seinen Platz, oder installiere w3d neu."
+                ))
+            })
     }
 
     /// Stops the clone running now; `cloud_fetch` then fails with «abgebrochen»

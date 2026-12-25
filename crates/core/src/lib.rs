@@ -77,6 +77,8 @@ pub struct App {
     login_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// The cancel switch of the clone running now (`cloud_fetch`).
     fetch_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    /// The `w3d` git asks for the token of the cloud (`cloud_git`).
+    git_helper: Option<PathBuf>,
     /// Sentences for the next status (a broken config that went aside).
     notes: std::sync::Mutex<Vec<Hint>>,
 }
@@ -104,6 +106,7 @@ impl App {
             lock_wait: lock::LOCK_WAIT,
             login_cancel: Default::default(),
             fetch_cancel: Default::default(),
+            git_helper: None,
             notes: Default::default(),
         }
     }
@@ -138,6 +141,14 @@ impl App {
     /// browser (default `loopback::CALLBACK_TIMEOUT`, ten minutes).
     pub fn with_callback_timeout(mut self, timeout: std::time::Duration) -> App {
         self.callback_timeout = timeout;
+        self
+    }
+
+    /// The program `w3d` git calls for the token of the cloud, as an absolute
+    /// path: the command names itself, the window the copy it put into
+    /// `~/.icm/bin`. Without one no ICM of the cloud's own git is fetched.
+    pub fn with_git_helper(mut self, program: PathBuf) -> App {
+        self.git_helper = Some(program);
         self
     }
 

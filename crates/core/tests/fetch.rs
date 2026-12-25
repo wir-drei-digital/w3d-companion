@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use w3d_core::cloud::Poll;
 use w3d_core::fetch::{check_remote, folder_name, FetchOptions, Target};
 use w3d_core::ports::{Command, Output};
+use w3d_core::App;
 
 const HUB: &str = "https://muster.wirdrei.cloud";
 const REMOTE: &str = "https://git.muster.ch/muster/muster-bau.git";
@@ -471,4 +472,209 @@ fn the_lines_of_git_reach_the_sink() {
         .unwrap()
         .send("Cloning into 'muster-bau'...");
     assert_eq!(lines.lock().unwrap().len(), 1);
+}
+
+// The ICMs in the git of the connected cloud (`git.<host of the cloud>`).
+
+const OWN: &str = "https://git.muster.wirdrei.cloud/icm_0123456789abcdefghij.git";
+
+/// The app with the program git asks for the token.
+fn app_with_helper(world: &World, runner: FnRunner) -> App {
+    let program = world.dir.path().join("Programme für's Team").join("w3d");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, "fake").unwrap();
+    world.app_with(runner).with_git_helper(program)
+}
+
+#[test]
+fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
+    let world = World::new();
+    connected_with(&world, &list_with(OWN));
+    put_git(&world);
+    let runner = cloning_git();
+    let app = app_with_helper(&world, runner.clone());
+    // At a terminal too git never asks: the person has no password there.
+    let options = FetchOptions {
+        interactive: true,
+        ..FetchOptions::default()
+    };
+    let folder = target(&world);
+    app.cloud_fetch("Muster Bau", Target::Folder(folder.clone()), options)
+        .unwrap();
+    let clone = runner.commands.lock().unwrap()[0].clone();
+    let quoted = format!(
+        r"'{}/Programme für'\''s Team/w3d'",
+        world.dir.path().display()
+    );
+    assert_eq!(
+        clone.args,
+        [
+            "clone".to_string(),
+            "-c".into(),
+            "credential.https://git.muster.wirdrei.cloud.helper=".into(),
+            "-c".into(),
+            format!("credential.https://git.muster.wirdrei.cloud.helper=!{quoted} cloud git-credential --cloud '{HUB}'"),
+            "--".into(),
+            OWN.into(),
+            folder.display().to_string()
+        ]
+    );
+    let env = |name: &str| {
+        clone
+            .env
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(env("GIT_TERMINAL_PROMPT"), Some("0"));
+    assert_eq!(env("GIT_ASKPASS"), Some(""));
+    // The sentences for the person read what git prints in English.
+    assert_eq!(env("LC_ALL"), Some("C"));
+}
+
+#[test]
+fn a_host_that_only_looks_like_the_own_one_gets_no_helper() {
+    for remote in [
+        "https://git.muster.wirdrei.cloud.evil.example/x.git",
+        "https://evil-git.muster.wirdrei.cloud/x.git",
+        "https://muster.wirdrei.cloud/x.git",
+        "https://GIT.muster.wirdrei.cloud/x.git",
+        "https://git.muster.wirdrei.cloud:443/x.git",
+        "https://git.muster.wirdrei.cloud:8443/x.git",
+        "https://git.muster.wirdrei.cloud./x.git",
+    ] {
+        let world = World::new();
+        connected_with(&world, &list_with(remote));
+        put_git(&world);
+        let runner = cloning_git();
+        app_with_helper(&world, runner.clone())
+            .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+            .unwrap();
+        let clone = runner.commands.lock().unwrap()[0].clone();
+        assert_eq!(
+            clone.args,
+            [
+                "clone".to_string(),
+                "--".into(),
+                remote.into(),
+                target(&world).display().to_string()
+            ]
+        );
+        assert_eq!(
+            clone.env,
+            [("GIT_TERMINAL_PROMPT".to_string(), "0".to_string())]
+        );
+    }
+}
+
+#[test]
+fn without_the_program_for_the_token_nothing_is_cloned() {
+    let world = World::new();
+    connected_with(&world, &list_with(OWN));
+    put_git(&world);
+    let runner = cloning_git();
+    let gone = world.dir.path().join("weg").join("w3d");
+    let odd = world.dir.path().join("zwei\nzeilen");
+    std::fs::write(&odd, "fake").unwrap();
+    let app = || world.app_with(runner.clone());
+    for app in [
+        app(),
+        app().with_git_helper(gone),
+        app().with_git_helper(odd),
+        app().with_git_helper(PathBuf::from("w3d")),
+    ] {
+        let error = app
+            .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Programm w3d"), "{error}");
+        assert!(!error.contains('\n'), "{error}");
+    }
+    assert!(runner.commands.lock().unwrap().is_empty());
+    assert!(!target(&world).exists());
+}
+
+/// The sentence for a clone from the own cloud where git printed `stderr`.
+fn own_failing(stderr: &str) -> String {
+    let world = World::new();
+    connected_with(&world, &list_with(OWN));
+    put_git(&world);
+    // The folder in the first line must not decide which sentence it is.
+    let printed = format!("Cloning into '/work/it' not found, returned error: 404'...\n{stderr}");
+    let runner = FnRunner::new(move |command| {
+        std::fs::create_dir_all(target_of(command).join(".git")).unwrap();
+        Ok(failed(&printed))
+    });
+    let error = app_with_helper(&world, runner)
+        .cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+        .unwrap_err();
+    assert!(!target(&world).exists(), "the half clone is gone");
+    error.to_string()
+}
+
+#[test]
+fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
+    let access = format!("fatal: unable to access '{OWN}/': ");
+    let status = |code: u16| format!("{access}The requested URL returned error: {code}\n");
+    for (stderr, says) in [
+        (
+            format!("fatal: Authentication failed for '{OWN}/'\n"),
+            "w3d cloud connect https://muster.wirdrei.cloud",
+        ),
+        (format!("fatal: repository '{OWN}/' not found\n"), "keinen Zugang"),
+        (status(403), "keinen Zugang"),
+        (status(429), "ausgelastet"),
+        (status(503), "ausgelastet"),
+        (
+            "error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503\nfatal: expected 'packfile'\n".into(),
+            "ausgelastet",
+        ),
+        (status(502), "nicht erreichbar"),
+        (
+            format!("{access}Could not resolve host: git.muster.wirdrei.cloud\n"),
+            "nicht erreichbar",
+        ),
+        (
+            "error: RPC failed; curl 56 Recv failure\nfatal: early EOF\n".into(),
+            "nicht erreichbar",
+        ),
+        (
+            "/x/w3d: No such file or directory\nfatal: could not read Username for 'https://git.muster.wirdrei.cloud': terminal prompts disabled\n".into(),
+            "neueste Version",
+        ),
+        (
+            "remote: <html>Text des Servers</html>\nfatal: protocol error: bad line length character: <htm\n".into(),
+            "nicht holen",
+        ),
+    ] {
+        let error = own_failing(&stderr);
+        assert!(error.contains(says), "{stderr}\n{error}");
+        assert!(error.contains("«Muster Bau»"), "{error}");
+        // Not the sentence for foreign servers, and no line of git or a server.
+        assert!(!error.contains("mit git an"), "{error}");
+        assert!(!error.contains("fatal") && !error.contains("htm"), "{error}");
+    }
+}
+
+/// The sentence the helper really says reaches the person, not «told us to
+/// quit». The helper runs here against the same world.
+#[test]
+fn what_the_helper_says_is_the_sentence_of_the_failed_clone() {
+    let world = World::new();
+    connected_with(&world, &list_with(OWN));
+    let refused = reply(401, r#"{"error":"refused"}"#);
+    world.http.post(&format!("{HUB}/api/auth/refresh"), refused);
+    let input = "protocol=https\nhost=git.muster.wirdrei.cloud\n\n";
+    let said = world
+        .app()
+        .git_credential("get", Some(HUB), &mut input.as_bytes())
+        .stderr;
+    let error = own_failing(&format!(
+        "{said}fatal: credential helper '!x' told us to quit\n"
+    ));
+    assert!(error.contains(said.trim_end()), "{error}");
+    assert!(
+        error.starts_with("«Muster Bau» ist nicht geholt."),
+        "{error}"
+    );
 }
