@@ -103,7 +103,7 @@ fn samples() -> Value {
             name: "Muster Bau".into(),
             version: Some("1.2.0".into()),
             path: PathBuf::from("/home/anna/muster-bau"),
-            manifest: PathBuf::from("/home/anna/muster-bau/icm.toml"),
+            manifest: Some(PathBuf::from("/home/anna/muster-bau/icm.toml")),
         },
         cloud: Some("https://muster.wirdrei.cloud".into()),
         tools: tools.clone(),
@@ -119,6 +119,13 @@ fn samples() -> Value {
     };
     json!({
         "status": status,
+        // The answer of `choose_folder` and `cloud_fetch`, here without a manifest.
+        "icm_info": IcmInfo {
+            name: "muster-bau".into(),
+            version: None,
+            path: PathBuf::from("/home/anna/muster-bau"),
+            manifest: None,
+        },
         "done": done.clone(),
         "item_view": [
             ItemView { id: "a".into(), done: Some(done), error: None },

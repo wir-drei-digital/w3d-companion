@@ -38,8 +38,11 @@ pub use status::{AuthState, InstallState, ToolStatus};
 pub enum Error {
     #[error("Es ist kein ICM gewählt. Wähle eines mit: w3d icm use <ordner>")]
     NoIcm,
-    #[error("In {0} liegt keine icm.toml, weder am Stamm noch unter _system/. Ein Ordner ist ein ICM, sobald dort eine icm.toml liegt.")]
-    NoManifest(PathBuf),
+    #[error("Den Ordner {0} deines ICM gibt es nicht mehr. Wähle den Ordner neu, im Terminal mit: w3d icm use <ordner>")]
+    FolderGone(PathBuf),
+    /// A tool was named, but the ICM has no manifest and so no tools.
+    #[error("{}", manifest::NO_MANIFEST)]
+    NoManifest,
     #[error("{0}")]
     BadManifest(String),
     #[error("Dieses ICM verlangt schema {found}, w3d kennt nur schema {known}. Die App ist zu alt für dieses ICM, aktualisiere sie.")]
@@ -204,36 +207,28 @@ impl App {
                 folder.display()
             ))
         })?;
-        let manifest_path = manifest::find(&folder)?;
-        let manifest = manifest::load(&manifest_path)?;
+        if !folder.is_dir() {
+            return Err(Error::failed(format!(
+                "{} ist kein Ordner. Wähle den Ordner, in dem dein ICM liegt.",
+                folder.display()
+            )));
+        }
+        let (icm, _) = read_icm(&folder)?;
         let mut config = self.config();
-        config.choose(folder.clone());
+        config.choose(folder);
         config.save(self.env.as_ref()).map_err(|e| {
             Error::failed(format!("Die Konfiguration liess sich nicht speichern: {e}"))
         })?;
-        Ok(IcmInfo {
-            name: manifest.name,
-            version: manifest.version,
-            path: folder,
-            manifest: manifest_path,
-        })
+        Ok(icm)
     }
 
-    /// The current ICM and its manifest.
+    /// The current ICM and its manifest, read anew on each call: a `git pull`
+    /// may bring the manifest or take it away.
     pub fn current(&self) -> Result<(IcmInfo, Manifest), Error> {
         let config = self.config();
-        let folder = config.current_icm().ok_or(Error::NoIcm)?.to_path_buf();
-        let manifest_path = manifest::find(&folder)?;
-        let manifest = manifest::load(&manifest_path)?;
-        Ok((
-            IcmInfo {
-                name: manifest.name.clone(),
-                version: manifest.version.clone(),
-                path: folder,
-                manifest: manifest_path,
-            },
-            manifest,
-        ))
+        let folder = config.current_icm().ok_or(Error::NoIcm)?;
+        still_there(folder)?;
+        read_icm(folder)
     }
 
     pub fn status(&self) -> Result<Status, Error> {
@@ -263,7 +258,7 @@ impl App {
     /// The status of one tool of the current ICM.
     pub fn tool_status(&self, id: &str) -> Result<ToolStatus, Error> {
         let (icm, manifest) = self.current()?;
-        let entry = find_entry(&manifest, id)?;
+        let entry = find_entry(&icm, &manifest, id)?;
         let mut cache = Cache::load(self.env.as_ref());
         let status = self.entry_status(&icm.path, entry, &mut cache);
         let _ = cache.save(self.env.as_ref());
@@ -286,7 +281,43 @@ impl App {
     }
 }
 
-pub(crate) fn find_entry<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a Entry, Error> {
+/// The ICM in `folder`, which exists: with its manifest, or without tools.
+fn read_icm(folder: &Path) -> Result<(IcmInfo, Manifest), Error> {
+    let path = manifest::find(folder)?;
+    let manifest = match &path {
+        Some(path) => manifest::load(path)?,
+        None => Manifest::absent(folder),
+    };
+    let icm = IcmInfo {
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        path: folder.to_path_buf(),
+        manifest: path,
+    };
+    Ok((icm, manifest))
+}
+
+/// A chosen folder that is gone must not pass for an ICM without tools.
+fn still_there(folder: &Path) -> Result<(), Error> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::metadata(folder) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Err(e) if !matches!(e.kind(), NotFound | NotADirectory) => Err(Error::failed(format!(
+            "Der Ordner {} deines ICM lässt sich nicht lesen: {e}",
+            folder.display()
+        ))),
+        _ => Err(Error::FolderGone(folder.to_path_buf())),
+    }
+}
+
+pub(crate) fn find_entry<'a>(
+    icm: &IcmInfo,
+    manifest: &'a Manifest,
+    id: &str,
+) -> Result<&'a Entry, Error> {
+    if icm.manifest.is_none() {
+        return Err(Error::NoManifest);
+    }
     manifest
         .tools
         .iter()

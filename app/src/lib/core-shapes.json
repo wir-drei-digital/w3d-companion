@@ -126,6 +126,12 @@
     "id": "icm_1",
     "line": "Cloning into 'muster-bau'..."
   },
+  "icm_info": {
+    "manifest": null,
+    "name": "muster-bau",
+    "path": "/home/anna/muster-bau",
+    "version": null
+  },
   "item_view": [
     {
       "done": {

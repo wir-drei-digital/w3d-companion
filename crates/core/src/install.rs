@@ -122,8 +122,7 @@ impl App {
 
     fn install_with(&self, id: &str, mode: Mode) -> Result<Report, Error> {
         let (icm, manifest) = self.current()?;
-        let icm = icm.path;
-        let tool = match find_entry(&manifest, id)? {
+        let tool = match find_entry(&icm, &manifest, id)? {
             Entry::Tool(tool) => tool.as_ref().clone(),
             Entry::Bad(bad) => {
                 return Err(Error::failed(format!(
@@ -138,6 +137,7 @@ impl App {
                 tool.title
             )));
         };
+        let icm = icm.path;
         let status = self.tool_status(id)?;
         let pinned = mode == Mode::Install { pinned: true };
         let target = if pinned {

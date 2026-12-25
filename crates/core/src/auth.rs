@@ -177,8 +177,8 @@ impl App {
     }
 
     fn tool(&self, id: &str) -> Result<Tool, Error> {
-        let (_, manifest) = self.current()?;
-        match find_entry(&manifest, id)? {
+        let (icm, manifest) = self.current()?;
+        match find_entry(&icm, &manifest, id)? {
             Entry::Tool(tool) => Ok(tool.as_ref().clone()),
             Entry::Bad(bad) => Err(Error::failed(format!(
                 "«{}» ist im Manifest nicht lesbar: {}",

@@ -446,22 +446,58 @@ fn a_cancelled_clone_is_stopped_and_cleaned_up() {
     assert!(!folder.exists());
 }
 
+/// A git whose clone holds this text at `place`, or nothing.
+fn git_with(place: &'static str, manifest: Option<&'static str>) -> FnRunner {
+    FnRunner::new(move |command| {
+        let folder = target_of(command);
+        std::fs::create_dir_all(&folder).unwrap();
+        if let Some(text) = manifest {
+            let file = folder.join(place);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        Ok(ok())
+    })
+}
+
 #[test]
-fn a_clone_without_an_icm_toml_stays_and_says_what_is_missing() {
+fn a_clone_without_an_icm_toml_is_fetched_and_chosen() {
     let world = World::new();
     connected_with(&world, &list_with(REMOTE));
     put_git(&world);
     let folder = target(&world);
-    let runner = FnRunner::new(|command: &Command| {
-        std::fs::create_dir_all(target_of(command)).unwrap();
-        Ok(ok())
-    });
-    let error = world
-        .app_with(runner)
+    let app = world.app_with(git_with("", None));
+    let info = app
         .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
-        .unwrap_err();
-    assert!(error.to_string().contains("icm.toml"), "{error}");
-    assert!(folder.is_dir(), "a good clone is not thrown away");
+        .unwrap();
+    // The name of the folder, not the one in the list of the cloud.
+    assert_eq!(info.name, "muster-bau");
+    assert_eq!(info.manifest, None);
+    assert_eq!(info.path, std::fs::canonicalize(&folder).unwrap());
+    let status = app.status().unwrap();
+    assert_eq!(status.icm, info);
+    assert_eq!(status.hints[0].code, "no_manifest");
+}
+
+#[test]
+fn a_broken_icm_toml_in_the_clone_keeps_its_sentence() {
+    for (text, sentence) in [
+        ("schema = ", "kein gültiges TOML"),
+        ("schema = 99\n", "Die App ist zu alt für dieses ICM"),
+    ] {
+        for place in ["icm.toml", "_system/icm.toml"] {
+            let world = World::new();
+            connected_with(&world, &list_with(REMOTE));
+            put_git(&world);
+            let folder = target(&world);
+            let error = world
+                .app_with(git_with(place, Some(text)))
+                .cloud_fetch("Muster Bau", Target::Folder(folder.clone()), quiet())
+                .unwrap_err();
+            assert!(error.to_string().contains(sentence), "{error}");
+            assert!(folder.is_dir(), "a good clone is not thrown away");
+        }
+    }
 }
 
 #[test]

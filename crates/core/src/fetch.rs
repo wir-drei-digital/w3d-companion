@@ -304,7 +304,8 @@ impl App {
     /// the connected cloud carries the helper for its token in its own config,
     /// so `git pull` and `git push` work there afterwards, and the address the
     /// cloud takes commits from. When the cloud names none, a note says so
-    /// (`take_notes`).
+    /// (`take_notes`). An ICM without a manifest is fetched like any other; one
+    /// with a broken manifest stays on the disk, and the error says why.
     pub fn cloud_fetch(
         &self,
         which: &str,
@@ -420,13 +421,7 @@ impl App {
                 self.note(Hint::new("commit_address", why));
             }
         }
-        self.use_icm(&folder).map_err(|e| match e {
-            Error::NoManifest(_) => Error::failed(format!(
-                "«{name}» liegt jetzt in {}, aber dort liegt keine icm.toml, weder am Stamm noch unter _system/. Die App kennt die Werkzeuge dieses ICM darum nicht.",
-                folder.display()
-            )),
-            other => other,
-        })
+        self.use_icm(&folder)
     }
 
     /// Writes name and address for commits into the config of the clone, each

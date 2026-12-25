@@ -15,7 +15,7 @@ use w3d_core::ports::printable;
 use w3d_core::real::{
     ignore_interrupts, system_secrets, ProcessRunner, RealEnv, SystemBrowser, UreqHttp,
 };
-use w3d_core::status::Status;
+use w3d_core::status::{IcmInfo, Status};
 use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 
 #[derive(Parser)]
@@ -44,7 +44,7 @@ enum Cmd {
     },
     /// Holt ein Werkzeug aus seinem Release nach ~/.icm/bin.
     Install {
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        #[arg(conflicts_with = "all")]
         tool: Option<String>,
         /// Alles, was fehlt oder veraltet ist.
         #[arg(long)]
@@ -55,7 +55,7 @@ enum Cmd {
     },
     /// Bringt ein installiertes Werkzeug auf die Zielversion.
     Update {
-        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        #[arg(conflicts_with = "all")]
         tool: Option<String>,
         /// Alle Werkzeuge, bei denen ein Update wartet.
         #[arg(long)]
@@ -217,7 +217,14 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
             command: IcmCmd::Use { folder },
         } => {
             let icm = app.use_icm(&folder)?;
-            println!("ICM gewählt: {} ({})", icm.name, icm.path.display());
+            println!(
+                "ICM gewählt: {} ({})",
+                printable(&icm.name),
+                icm.path.display()
+            );
+            if let Some(sentence) = icm.without_manifest() {
+                println!("{sentence}");
+            }
         }
         Cmd::Status { json } => {
             let status = app.status()?;
@@ -232,14 +239,16 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         }
         Cmd::Install { tool, all, pinned } => {
             return Ok(match tool {
-                Some(id) if !all => print_report(&app.install(&id, pinned)?),
-                _ => print_items(&app.install_all(pinned)?),
+                Some(id) => print_report(&app.install(&id, pinned)?),
+                None if all => print_items(app, &app.install_all(pinned)?),
+                None => no_tool_named(app, "install"),
             })
         }
         Cmd::Update { tool, all } => {
             return Ok(match tool {
-                Some(id) if !all => print_report(&app.update(&id)?),
-                _ => print_items(&app.update_all()?),
+                Some(id) => print_report(&app.update(&id)?),
+                None if all => print_items(app, &app.update_all()?),
+                None => no_tool_named(app, "update"),
             })
         }
         Cmd::Login { tool } => return login(app, &tool),
@@ -396,15 +405,9 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
                 eprintln!("Hinweis: {}", note.message);
             }
             let info = fetched?;
-            if json {
-                println!("{}", serde_json::to_string(&info).expect("serializes"));
-            } else {
-                println!(
-                    "Geholt und gewählt: {} ({})",
-                    printable(&info.name),
-                    info.path.display()
-                );
-            }
+            let (stdout, stderr) = fetched_text(&info, json);
+            print!("{stdout}");
+            eprint!("{stderr}");
         }
         CloudCmd::Disconnect => {
             let done = app.cloud_disconnect()?;
@@ -434,6 +437,25 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// What `cloud fetch` prints for a fetched ICM, on standard output and on
+/// standard error. With `json` standard output stays one JSON value.
+fn fetched_text(info: &IcmInfo, json: bool) -> (String, String) {
+    let sentence = info
+        .without_manifest()
+        .map(|sentence| format!("{sentence}\n"))
+        .unwrap_or_default();
+    if json {
+        let line = serde_json::to_string(info).expect("serializes");
+        return (format!("{line}\n"), sentence);
+    }
+    let line = format!(
+        "Geholt und gewählt: {} ({})\n",
+        printable(&info.name),
+        info.path.display()
+    );
+    (line + &sentence, String::new())
 }
 
 /// After connecting: where the sign-in lies, on a system without a keychain.
@@ -490,10 +512,27 @@ fn print_report(report: &Report) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The sentence that the current ICM has no manifest, so there is nothing to
+/// install or update.
+fn without_manifest(app: &App) -> Option<&'static str> {
+    app.current().ok()?.0.without_manifest()
+}
+
+/// `w3d install` or `update` without a tool and without `--all`: a wrong call,
+/// unless the ICM names no tools at all.
+fn no_tool_named(app: &App, command: &str) -> ExitCode {
+    if let Some(sentence) = without_manifest(app) {
+        println!("{sentence}");
+        return ExitCode::SUCCESS;
+    }
+    eprintln!("Nenne ein Werkzeug mit «w3d {command} <werkzeug>» oder nimm alle mit «w3d {command} --all».");
+    ExitCode::from(2)
+}
+
 /// One line per tool; exit 1 when one failed.
-fn print_items(items: &[Item]) -> ExitCode {
+fn print_items(app: &App, items: &[Item]) -> ExitCode {
     if items.is_empty() {
-        println!("Nichts zu tun.");
+        println!("{}", without_manifest(app).unwrap_or("Nichts zu tun."));
     }
     let mut failed = false;
     for item in items {
@@ -588,5 +627,40 @@ fn auth_text(auth: &AuthState) -> String {
         AuthState::SignedOut => "nicht angemeldet".into(),
         AuthState::NotNeeded => String::new(),
         AuthState::Unknown { reason } => format!("Anmeldung unbekannt: {reason}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fetch_without_a_manifest_says_so_beside_the_json() {
+        let mut info = IcmInfo {
+            name: "muster-bau".into(),
+            version: None,
+            path: PathBuf::from("/x/muster-bau"),
+            manifest: None,
+        };
+        let sentence = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.\n";
+        assert_eq!(
+            fetched_text(&info, false),
+            (
+                format!("Geholt und gewählt: muster-bau (/x/muster-bau)\n{sentence}"),
+                String::new()
+            )
+        );
+        let json = r#"{"name":"muster-bau","version":null,"path":"/x/muster-bau","manifest":null}"#;
+        assert_eq!(
+            fetched_text(&info, true),
+            (format!("{json}\n"), sentence.to_string())
+        );
+
+        info.manifest = Some(PathBuf::from("/x/muster-bau/icm.toml"));
+        assert_eq!(
+            fetched_text(&info, false).0,
+            "Geholt und gewählt: muster-bau (/x/muster-bau)\n"
+        );
+        assert_eq!(fetched_text(&info, true).1, "");
     }
 }

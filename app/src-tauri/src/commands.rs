@@ -49,7 +49,8 @@ impl From<Error> for CommandError {
     fn from(error: Error) -> Self {
         let code = match &error {
             Error::NoIcm => "no_icm",
-            Error::NoManifest(_) => "no_manifest",
+            Error::FolderGone(_) => "folder_gone",
+            Error::NoManifest => "no_manifest",
             Error::BadManifest(_) => "bad_manifest",
             Error::SchemaTooNew { .. } => "schema_too_new",
             Error::UnknownTool(_) => "unknown_tool",
@@ -288,11 +289,54 @@ auth = { type = "none" }
     }
 
     #[test]
-    fn a_folder_without_manifest_has_its_own_code() {
+    fn a_folder_without_manifest_is_an_icm_with_a_hint() {
         let world = World::new();
-        let folder = world.dir("leer");
-        let error = use_icm(&world.app(), &folder).unwrap_err();
+        let folder = world.dir("muster-bau");
+        let app = world.app();
+        let icm = use_icm(&app, &folder).unwrap();
+        assert_eq!((icm.name.as_str(), &icm.manifest), ("muster-bau", &None));
+        let status = status(&app).unwrap();
+        assert!(status.tools.is_empty());
+        assert_eq!(status.hints.len(), 1);
+        assert_eq!(status.hints[0].code, "no_manifest");
+        // The page is tested with the sentence of the core.
+        let fake = include_str!("../../src/lib/fake.ts");
+        assert!(fake.contains(&format!("'{}'", status.hints[0].message)));
+
+        assert_eq!(update_all(&app).unwrap(), Vec::new());
+        assert_eq!(install(&app, "bexio").unwrap_err().code, "no_manifest");
+        let error = login(&app, "bexio", None, None).unwrap_err();
         assert_eq!(error.code, "no_manifest");
+        assert!(world.fakes.runs().is_empty());
+        assert_eq!(world.fakes.http_calls(), 0);
+    }
+
+    #[test]
+    fn a_file_and_a_folder_that_is_gone_are_errors_and_no_icm_without_tools() {
+        let world = World::new();
+        let folder = world.dir("muster-bau");
+        let app = world.app();
+        let file = world.dir.path().join("brief.md");
+        std::fs::write(&file, "x").unwrap();
+        let error = use_icm(&app, &file).unwrap_err();
+        assert!(error.message.contains("kein Ordner"), "{}", error.message);
+
+        use_icm(&app, &folder).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        let error = status(&app).unwrap_err();
+        assert_eq!(error.code, "folder_gone");
+        assert!(error.message.contains("muster-bau"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_broken_manifest_stays_an_error() {
+        let world = World::new();
+        let folder = world.icm("schema = ");
+        let error = use_icm(&world.app(), &folder).unwrap_err();
+        assert_eq!(error.code, "bad_manifest");
+        let folder = world.icm("schema = 99\n");
+        let error = use_icm(&world.app(), &folder).unwrap_err();
+        assert_eq!(error.code, "schema_too_new");
     }
 
     #[test]

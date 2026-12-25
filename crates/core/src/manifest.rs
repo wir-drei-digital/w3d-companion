@@ -1,9 +1,13 @@
 //! The manifest `icm.toml`: which CLIs belong to an ICM. Read generously: an
 //! unknown field is a hint, a broken tool is listed with its reason, and only a
-//! file that is unreadable as a whole or a newer `schema` is refused.
+//! file that is unreadable as a whole or a newer `schema` is refused. An ICM
+//! without the file is an ICM without tools.
+use crate::frame::one_line;
+use crate::ports::printable;
 use crate::Error;
 use semver::Version;
 use serde::Serialize;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
@@ -11,6 +15,10 @@ use toml::{Table, Value};
 pub const SCHEMA: i64 = 1;
 
 pub const FILE: &str = "icm.toml";
+
+/// The one sentence for an ICM without a manifest: no error, also for the
+/// person who picked another folder than they meant.
+pub const NO_MANIFEST: &str = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
 
 /// The only GitHub owner a `github-release` may come from. A manifest is
 /// untrusted input, so w3d fetches and starts only programs of this owner.
@@ -202,20 +210,62 @@ pub struct Manifest {
     pub hints: Vec<Hint>,
 }
 
-/// Where the manifest of a folder lies: `<folder>/icm.toml`, then
-/// `<folder>/_system/icm.toml`.
-pub fn find(folder: &Path) -> Result<PathBuf, Error> {
-    for candidate in [folder.join(FILE), folder.join("_system").join(FILE)] {
-        if candidate.is_file() {
-            return Ok(candidate);
+impl Manifest {
+    /// What counts for the ICM in `folder` when it has no manifest: the name of
+    /// the folder, without anything that steers a terminal, and no tools.
+    pub fn absent(folder: &Path) -> Manifest {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let name = one_line(&printable(&name)).trim().to_string();
+        Manifest {
+            name: if name.is_empty() { "ICM".into() } else { name },
+            version: None,
+            tools: Vec::new(),
+            hints: vec![Hint::new("no_manifest", NO_MANIFEST)],
         }
     }
-    Err(Error::NoManifest(folder.to_path_buf()))
+}
+
+/// Where the manifest of a folder lies: `<folder>/icm.toml`, then
+/// `<folder>/_system/icm.toml`. `None` only when nothing of that name lies in
+/// either place; something there that is no readable file is an error, so a
+/// broken ICM never passes for one without tools.
+pub fn find(folder: &Path) -> Result<Option<PathBuf>, Error> {
+    if let Some(path) = there(folder.join(FILE))? {
+        return Ok(Some(path));
+    }
+    let system = folder.join("_system");
+    match std::fs::metadata(&system) {
+        Ok(meta) if meta.is_dir() => there(system.join(FILE)),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unreadable(&system, e)),
+    }
+}
+
+/// `path`, when a file lies there; `None` when nothing does.
+fn there(path: PathBuf) -> Result<Option<PathBuf>, Error> {
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(&path, e)),
+        Ok(_) => {}
+    }
+    // Through a link, which may lead nowhere.
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(Some(path)),
+        Ok(_) => Err(Error::BadManifest(format!(
+            "{} ist keine Datei.",
+            path.display()
+        ))),
+        Err(e) => Err(unreadable(&path, e)),
+    }
+}
+
+fn unreadable(path: &Path, e: std::io::Error) -> Error {
+    Error::BadManifest(format!("{} ist nicht lesbar: {e}", path.display()))
 }
 
 pub fn load(path: &Path) -> Result<Manifest, Error> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Error::BadManifest(format!("{} ist nicht lesbar: {e}", path.display())))?;
+    let text = std::fs::read_to_string(path).map_err(|e| unreadable(path, e))?;
     parse(&text)
 }
 

@@ -42,6 +42,8 @@ export interface Scenario {
   /** The place the dialog of «Holen» returns; `null` when the person closes
    * it. Without it, `/Users/anna/Dokumente`. */
   fetchPlace?: string | null;
+  /** The ICM of the cloud has no `icm.toml`. */
+  fetchedWithoutManifest?: boolean;
 }
 
 export interface Call {
@@ -54,6 +56,9 @@ const err = (message: string, code = 'failed') => ({ code, message });
 /** The sentence of the core (`auth::BROWSER_BUSY`) for a second sign-in in the browser. */
 export const BROWSER_BUSY =
   'Es läuft schon eine Anmeldung im Browser. Schliess sie ab oder brich sie ab, dann starte die nächste.';
+
+/** The hint of the core (`manifest::NO_MANIFEST`) for an ICM without `icm.toml`. */
+export const NO_MANIFEST = 'Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.';
 
 /** The hint of the core (`cloud.rs`) when a machine connected by code asks for the list. */
 export const CODE_HINT =
@@ -167,11 +172,13 @@ export class FakeBackend implements Backend {
     if (!this.scenario.icm) {
       throw err('Es ist kein ICM gewählt. Wähle eines mit: w3d icm use <ordner>', 'no_icm');
     }
+    // Like the core: without a manifest there are no tools, and one hint.
+    const bare = this.scenario.icm.manifest === null;
     return {
       icm: this.scenario.icm,
       cloud: this.scenario.cloud,
-      tools: structuredClone(this.scenario.tools),
-      hints: [],
+      tools: bare ? [] : structuredClone(this.scenario.tools),
+      hints: bare ? [{ code: 'no_manifest', message: NO_MANIFEST }] : [],
     };
   }
 
@@ -389,7 +396,9 @@ export class FakeBackend implements Backend {
     this.fail('cloud_fetch', id);
     if (!icm) throw err(`Die Cloud nennt kein ICM «${id}».`);
     const path = `${place}/${folderName(icm.name)}`;
-    const info: IcmInfo = { name: icm.name, version: '1.0.0', path, manifest: `${path}/icm.toml` };
+    const info: IcmInfo = this.scenario.fetchedWithoutManifest
+      ? { name: folderName(icm.name), version: null, path, manifest: null }
+      : { name: icm.name, version: '1.0.0', path, manifest: `${path}/icm.toml` };
     this.scenario.icm = info;
     return structuredClone(info);
   }

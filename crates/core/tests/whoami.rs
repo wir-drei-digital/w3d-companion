@@ -291,6 +291,23 @@ fn in_a_sandbox_outside_an_icm_the_icm_is_null() {
     assert_eq!(as_json(&who)["icm"], Value::Null);
 }
 
+/// Nobody chose a folder there: only a manifest marks an ICM.
+#[test]
+fn in_a_sandbox_a_folder_without_a_manifest_is_no_icm() {
+    let world = sandbox();
+    let icm = icm_folder(world.dir.path(), "icm.toml");
+    let inner = icm.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    *world.env.cwd.lock().unwrap() = Some(inner.clone());
+    // The one further up counts, not the folder itself, broken or without one.
+    let found = |world: &World| world.app().whoami(true).icm.map(|i| i.path);
+    assert_eq!(found(&world), Some(icm.clone()));
+    std::fs::write(inner.join("icm.toml"), "schema = ").unwrap();
+    assert_eq!(found(&world), Some(icm.clone()));
+    std::fs::remove_file(icm.join("icm.toml")).unwrap();
+    assert_eq!(found(&world), None);
+}
+
 // The device.
 
 #[test]
@@ -434,6 +451,22 @@ fn on_a_device_the_icm_is_the_chosen_one_with_its_tools() {
     // icm-pim comes with the ICM and needs no sign-in: ready. bexio and
     // Twenty CRM are not installed: open.
     assert!(text.contains("Werkzeuge: 1 bereit, 2 offen\n"), "{text}");
+}
+
+#[test]
+fn on_a_device_a_chosen_icm_without_a_manifest_counts_and_no_tools_are_told() {
+    let world = World::new();
+    let folder = world.dir.path().join("muster-bau");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = world.app().use_icm(&folder).unwrap().path;
+    let who = world.app().whoami(false);
+    let text = whoami::text(&who);
+    assert!(
+        text.contains(&format!("ICM: muster-bau ({})\n", folder.display())),
+        "{text}"
+    );
+    assert!(!text.contains("Werkzeuge"), "{text}");
+    assert_eq!(as_json(&who)["icm"]["version"], Value::Null);
 }
 
 #[test]

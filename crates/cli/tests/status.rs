@@ -97,12 +97,106 @@ fn icm_use_then_status_json_is_one_line() {
     );
 }
 
+/// The one sentence for an ICM without `icm.toml`.
+const NO_MANIFEST: &str = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
+
+/// Exit code, standard output and standard error.
+fn said(home: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    let out = w3d(home, args);
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (out.status.code(), text(out.stdout), text(out.stderr))
+}
+
+/// Chooses a folder without a manifest; its path as `w3d` names it.
+fn chosen_without_manifest(home: &Path) -> String {
+    let icm = home.join("muster-bau");
+    std::fs::create_dir_all(&icm).unwrap();
+    let path = std::fs::canonicalize(&icm).unwrap().display().to_string();
+    let (code, stdout, stderr) = said(home, &["icm", "use", icm.to_str().unwrap()]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(
+        stdout,
+        format!("ICM gewählt: muster-bau ({path})\n{NO_MANIFEST}\n")
+    );
+    path
+}
+
 #[test]
-fn icm_use_on_a_folder_without_manifest_fails() {
+fn an_icm_without_manifest_is_chosen_and_its_status_reads_well() {
     let home = home();
-    let out = w3d(home.path(), &["icm", "use", home.path().to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("icm.toml"));
+    let path = chosen_without_manifest(home.path());
+    assert_eq!(
+        said(home.path(), &["status"]),
+        (
+            Some(0),
+            format!("muster-bau  {path}\nCloud: nicht verbunden\n  Hinweis: {NO_MANIFEST}\n"),
+            String::new()
+        )
+    );
+    let (code, stdout, stderr) = said(home.path(), &["status", "--json"]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout.lines().count(), 1);
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(json["icm"].get("manifest"), Some(&serde_json::Value::Null));
+    assert_eq!(json["tools"], serde_json::json!([]));
+    assert_eq!(json["hints"][0]["code"], "no_manifest");
+
+    let (code, stdout, _) = said(home.path(), &["whoami"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("ICM: muster-bau ("), "{stdout}");
+    assert!(!stdout.contains("Werkzeuge"), "{stdout}");
+}
+
+#[test]
+fn without_a_manifest_there_is_nothing_to_install_and_no_tool_to_name() {
+    let home = home();
+    chosen_without_manifest(home.path());
+    for args in [
+        &["install"][..],
+        &["install", "--all"],
+        &["install", "--all", "--pinned"],
+        &["update"],
+        &["update", "--all"],
+    ] {
+        assert_eq!(
+            said(home.path(), args),
+            (Some(0), format!("{NO_MANIFEST}\n"), String::new()),
+            "{args:?}"
+        );
+    }
+    for args in [
+        &["install", "bexio"][..],
+        &["update", "bexio"],
+        &["login", "bexio"],
+        &["logout", "bexio"],
+    ] {
+        assert_eq!(
+            said(home.path(), args),
+            (Some(1), String::new(), format!("{NO_MANIFEST}\n")),
+            "{args:?}"
+        );
+    }
+    assert!(!home.path().join(".icm").exists(), "nothing was fetched");
+}
+
+#[test]
+fn a_file_or_a_folder_that_is_gone_is_no_icm_without_tools() {
+    let home = home();
+    let file = home.path().join("brief.md");
+    std::fs::write(&file, "x").unwrap();
+    let (code, _, stderr) = said(home.path(), &["icm", "use", file.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("kein Ordner"), "{stderr}");
+
+    let path = chosen_without_manifest(home.path());
+    std::fs::remove_dir(&path).unwrap();
+    for args in [&["status"][..], &["install", "--all"], &["login", "bexio"]] {
+        let (code, stdout, stderr) = said(home.path(), args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}");
+        assert!(stderr.contains(&path), "{stderr}");
+        assert!(stderr.contains("w3d icm use"), "{stderr}");
+        assert!(!stderr.contains(NO_MANIFEST), "{stderr}");
+    }
 }
 
 fn chosen(home: &Path) {
@@ -121,7 +215,9 @@ fn chosen(home: &Path) {
 fn install_needs_a_tool_or_all_but_not_both() {
     let home = home();
     chosen(home.path());
-    assert_eq!(w3d(home.path(), &["install"]).status.code(), Some(2));
+    let (code, stdout, stderr) = said(home.path(), &["install"]);
+    assert_eq!((code, stdout.as_str()), (Some(2), ""));
+    assert!(stderr.contains("w3d install --all"), "{stderr}");
     assert_eq!(
         w3d(home.path(), &["install", "twentycrm", "--all"])
             .status

@@ -72,7 +72,8 @@ pub struct Whoami {
     pub device: Option<Device>,
     pub icm: Option<Icm>,
     pub harness: Option<String>,
-    /// Tools of the chosen ICM on a device: ready, open. Text only.
+    /// Tools of the chosen ICM on a device: ready, open; `None` when it names
+    /// none. Text only.
     #[serde(skip)]
     pub tools: Option<(usize, usize)>,
     /// A sentence about the cloud (why it is not reachable, what the Hub
@@ -182,13 +183,18 @@ impl App {
             .host_name()
             .and_then(|name| loopback::device_name(&name))
             .map(|name| Device { id: None, name });
+        // Chosen by the person, so it counts without a manifest too.
         who.icm = self.current().ok().map(|(icm, _)| Icm {
             name: icm.name,
             version: icm.version,
             path: icm.path,
         });
         if who.icm.is_some() && !offline {
-            who.tools = self.status().ok().map(|status| tool_counts(&status));
+            who.tools = self
+                .status()
+                .ok()
+                .filter(|status| !status.tools.is_empty())
+                .map(|status| tool_counts(&status));
         }
         let Some(origin) = self.config().cloud.map(|c| c.origin) else {
             who.kind = Some("none".into());
@@ -260,9 +266,11 @@ impl App {
 }
 
 /// The ICM whose folder holds `dir`: the first folder upward with a manifest.
+/// Nobody chose a folder in a sandbox, so the manifest is the only mark there:
+/// an ICM without one is not found.
 fn icm_around(dir: &Path) -> Option<Icm> {
     dir.ancestors().find_map(|folder| {
-        let path = manifest::find(folder).ok()?;
+        let path = manifest::find(folder).ok()??;
         let manifest = manifest::load(&path).ok()?;
         Some(Icm {
             name: manifest.name,

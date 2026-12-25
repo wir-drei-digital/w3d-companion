@@ -2,7 +2,7 @@
 //! whether it is signed in.
 use crate::auth::LoginNeeds;
 use crate::config::{configure_key, Cache, Latest};
-use crate::manifest::{Auth, BadTool, Hint, Source, Tool};
+use crate::manifest::{Auth, BadTool, Hint, Source, Tool, NO_MANIFEST};
 use crate::ports::{Command, Env, Http, HttpRequest, Os, Runner};
 use semver::Version;
 use serde::Serialize;
@@ -73,7 +73,15 @@ pub struct IcmInfo {
     pub name: String,
     pub version: Option<String>,
     pub path: PathBuf,
-    pub manifest: PathBuf,
+    /// `None` when the ICM has no manifest: it then names no tools.
+    pub manifest: Option<PathBuf>,
+}
+
+impl IcmInfo {
+    /// The sentence for the person when the ICM has no manifest.
+    pub fn without_manifest(&self) -> Option<&'static str> {
+        self.manifest.is_none().then_some(NO_MANIFEST)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -16,6 +16,7 @@ import type {
   InstallState,
   ItemView,
   FetchLine,
+  IcmInfo,
   LoginLine,
   LoginNeeds,
   Poll,
@@ -58,6 +59,8 @@ const status: Status = {
   tools: [tool],
   hints: [hint],
 };
+// An ICM without a manifest.
+const icmInfo: IcmInfo = { name: 'n', version: null, path: '/p', manifest: null };
 const itemViews: ItemView[] = [
   { id: 'a', done, error: null },
   { id: 'b', done: null, error: 'e' },
@@ -146,6 +149,8 @@ describe('the JSON of the core fits types.ts', () => {
   });
 
   it('the answers of the commands', () => {
+    sameShape(core.icm_info, icmInfo, 'icm_info');
+    expect(core.icm_info.manifest).toBeNull();
     sameShape(core.done, done, 'done');
     sameShape(core.item_view, itemViews, 'item_view');
     sameShape(core.auth_done, authDone, 'auth_done');

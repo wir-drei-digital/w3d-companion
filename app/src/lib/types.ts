@@ -42,7 +42,8 @@ export interface IcmInfo {
   name: string;
   version: string | null;
   path: string;
-  manifest: string;
+  /** `null` when the ICM has no `icm.toml`: it then names no tools. */
+  manifest: string | null;
 }
 
 export interface Status {

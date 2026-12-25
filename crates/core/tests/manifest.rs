@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use std::path::{Path, PathBuf};
 use w3d_core::manifest::{self, Auth, Entry, Source};
 use w3d_core::Error;
 
@@ -246,38 +247,228 @@ fn the_manifest_is_found_at_the_root_and_under_system() {
     let root = dir.path().join("a");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("icm.toml"), SPEC_EXAMPLE).unwrap();
-    assert_eq!(manifest::find(&root).unwrap(), root.join("icm.toml"));
+    assert_eq!(manifest::find(&root).unwrap(), Some(root.join("icm.toml")));
 
     let nested = dir.path().join("b");
     std::fs::create_dir_all(nested.join("_system")).unwrap();
     std::fs::write(nested.join("_system/icm.toml"), SPEC_EXAMPLE).unwrap();
     assert_eq!(
         manifest::find(&nested).unwrap(),
-        nested.join("_system/icm.toml")
+        Some(nested.join("_system/icm.toml"))
     );
 }
 
 #[test]
-fn a_folder_without_manifest_says_what_is_missing() {
+fn only_when_neither_place_holds_the_name_there_is_no_manifest() {
     let dir = tempfile::tempdir().unwrap();
-    let err = manifest::find(dir.path()).unwrap_err();
-    let text = err.to_string();
-    assert!(
-        text.contains("icm.toml") && text.contains("_system"),
-        "{text}"
-    );
+    assert_eq!(manifest::find(dir.path()), Ok(None));
+    let system = dir.path().join("_system");
+    std::fs::create_dir(&system).unwrap();
+    assert_eq!(manifest::find(dir.path()), Ok(None));
+    // A file of that name, and a link that leads nowhere, hold no manifest.
+    std::fs::remove_dir(&system).unwrap();
+    std::fs::write(&system, "a file").unwrap();
+    assert_eq!(manifest::find(dir.path()), Ok(None));
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&system).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &system).unwrap();
+        assert_eq!(manifest::find(dir.path()), Ok(None));
+    }
+}
+
+/// `find` stops at `path` with an error that names it, and neither `use_icm`
+/// nor a later `status` takes the folder for an ICM without tools.
+fn assert_broken(world: &World, folder: &Path, path: &Path) {
+    match manifest::find(folder) {
+        Err(Error::BadManifest(message)) => {
+            assert!(message.contains(&path.display().to_string()), "{message}")
+        }
+        other => panic!("{}: {other:?}", path.display()),
+    }
+    let refused = world.app().use_icm(folder);
+    assert!(matches!(refused, Err(Error::BadManifest(_))), "{refused:?}");
+    assert_eq!(world.app().status().unwrap_err(), Error::NoIcm);
 }
 
 #[test]
-fn use_icm_refuses_a_folder_without_manifest() {
+fn a_folder_in_the_place_of_the_manifest_is_an_error() {
+    for place in ["icm.toml", "_system/icm.toml"] {
+        let world = World::new();
+        let folder = world.dir.path().join("icm");
+        std::fs::create_dir_all(folder.join(place)).unwrap();
+        assert_broken(&world, &folder, &folder.join(place));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_manifest_that_is_a_link_to_nowhere_is_an_error_and_a_good_link_counts() {
+    for place in ["icm.toml", "_system/icm.toml"] {
+        let world = World::new();
+        let folder = world.dir.path().join("icm");
+        let link = folder.join(place);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let target = world.dir.path().join("target.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_broken(&world, &folder, &link);
+        std::fs::write(&target, SPEC_EXAMPLE).unwrap();
+        assert_eq!(manifest::find(&folder), Ok(Some(link)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_manifest_nobody_may_read_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
     let world = World::new();
-    let empty = world.dir.path().join("empty");
-    std::fs::create_dir_all(&empty).unwrap();
-    assert!(matches!(
-        world.app().use_icm(&empty),
-        Err(Error::NoManifest(_))
-    ));
+    let folder = world.dir.path().join("icm");
+    let system = folder.join("_system");
+    std::fs::create_dir_all(&system).unwrap();
+    mode(&system, 0o000);
+    // Root reads everything, so there is nothing to see for it.
+    let root = std::fs::read_dir(&system).is_ok();
+    if !root {
+        assert_broken(&world, &folder, &system.join("icm.toml"));
+    }
+    mode(&system, 0o755);
+
+    let file = folder.join("icm.toml");
+    std::fs::write(&file, SPEC_EXAMPLE).unwrap();
+    mode(&file, 0o000);
+    if !root {
+        let refused = world.app().use_icm(&folder);
+        assert!(matches!(refused, Err(Error::BadManifest(_))), "{refused:?}");
+    }
+}
+
+/// A folder without a manifest, chosen as the current ICM.
+fn without_manifest(world: &World) -> PathBuf {
+    let folder = world.dir.path().join("Muster Bau");
+    std::fs::create_dir_all(&folder).unwrap();
+    world.app().use_icm(&folder).unwrap();
+    std::fs::canonicalize(&folder).unwrap()
+}
+
+#[test]
+fn an_icm_without_a_manifest_has_the_name_of_its_folder_and_no_tools() {
+    let world = World::new();
+    let folder = without_manifest(&world);
+    let status = world.app().status().unwrap();
+    assert_eq!(status.icm.name, "Muster Bau");
+    assert_eq!(status.icm.version, None);
+    assert_eq!(status.icm.path, folder);
+    assert!(status.tools.is_empty());
+    assert_eq!(status.hints.len(), 1, "{:?}", status.hints);
+    assert_eq!(status.hints[0].code, "no_manifest");
+    assert_eq!(status.hints[0].message, manifest::NO_MANIFEST);
+    assert_eq!(status.icm.without_manifest(), Some(manifest::NO_MANIFEST));
+    // The key stays in the JSON.
+    let json = serde_json::to_value(&status).unwrap();
+    assert_eq!(json["icm"].get("manifest"), Some(&serde_json::Value::Null));
+    assert_eq!(json["tools"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_name_that_steers_a_terminal_is_shown_without_that() {
+    for (name, shown) in [
+        ("Muster\u{1b}[31m Bau\r", "Muster Bau"),
+        ("Muster\u{202e}Bau", "Muster Bau"),
+        ("\u{7}", "ICM"),
+    ] {
+        let world = World::new();
+        let folder = world.dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(world.app().use_icm(&folder).unwrap().name, shown);
+    }
+}
+
+#[test]
+fn a_manifest_that_comes_later_counts_and_one_that_goes_is_gone() {
+    let world = World::new();
+    let folder = without_manifest(&world);
+    // The window keeps one app for all of it.
+    let app = world.app();
+    assert!(app.status().unwrap().tools.is_empty());
+
+    std::fs::write(folder.join("icm.toml"), SPEC_EXAMPLE).unwrap();
+    let status = app.status().unwrap();
+    assert_eq!(status.icm.name, "Muster Bau");
+    assert_eq!(status.icm.version.as_deref(), Some("1.2.0"));
+    assert_eq!(status.icm.manifest, Some(folder.join("icm.toml")));
+    assert_eq!(status.tools.len(), 3);
+    assert!(status.hints.iter().all(|h| h.code != "no_manifest"));
+
+    std::fs::remove_file(folder.join("icm.toml")).unwrap();
+    let status = app.status().unwrap();
+    assert!(status.tools.is_empty() && status.icm.manifest.is_none());
+    assert_eq!(status.hints[0].code, "no_manifest");
+
+    // Broken is not absent.
+    std::fs::write(folder.join("icm.toml"), "schema = ").unwrap();
+    assert!(matches!(app.status(), Err(Error::BadManifest(_))));
+}
+
+#[test]
+fn a_path_that_is_no_folder_is_refused() {
+    let world = World::new();
+    let file = world.dir.path().join("brief.md");
+    std::fs::write(&file, "x").unwrap();
+    let error = world.app().use_icm(&file).unwrap_err();
+    assert!(error.to_string().contains("kein Ordner"), "{error}");
+    assert!(error.to_string().contains("brief.md"), "{error}");
     assert_eq!(world.app().status().unwrap_err(), Error::NoIcm);
+}
+
+#[test]
+fn a_chosen_folder_that_is_gone_is_an_error_of_its_own() {
+    let world = World::new();
+    let folder = without_manifest(&world);
+    let gone = Error::FolderGone(folder.clone());
+    std::fs::remove_dir(&folder).unwrap();
+    assert_eq!(world.app().status().unwrap_err(), gone);
+    assert_eq!(world.app().update_all().unwrap_err(), gone);
+    let text = gone.to_string();
+    assert!(text.contains(&folder.display().to_string()), "{text}");
+    assert!(text.contains("Wähle den Ordner neu"), "{text}");
+    // Something else in its place is no ICM either.
+    std::fs::write(&folder, "a file").unwrap();
+    assert_eq!(world.app().status().unwrap_err(), gone);
+    // Once it is back, for example on a drive, it counts again.
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    assert!(world.app().status().is_ok());
+}
+
+#[test]
+fn without_a_manifest_no_tool_is_fetched_or_started() {
+    let world = World::new();
+    without_manifest(&world);
+    // Installed for another ICM: it would start, were it asked for.
+    world.fakecli(&world.env.bin_dir(), "bexio", "bexio 0.1.0");
+    let app = world.app();
+    let refused = [
+        app.install("bexio", false).unwrap_err(),
+        app.install("bexio", true).unwrap_err(),
+        app.update("bexio").unwrap_err(),
+        app.login_needs("bexio").unwrap_err(),
+        app.login("bexio", None).unwrap_err(),
+        app.logout("bexio").unwrap_err(),
+        app.tool_status("bexio").unwrap_err(),
+    ];
+    for error in refused {
+        assert_eq!(error, Error::NoManifest);
+        assert_eq!(error.to_string(), manifest::NO_MANIFEST);
+    }
+    assert_eq!(app.install_all(false).unwrap(), Vec::new());
+    assert_eq!(app.install_all(true).unwrap(), Vec::new());
+    assert_eq!(app.update_all().unwrap(), Vec::new());
+    assert!(world.runner.commands().is_empty(), "nothing started");
+    assert!(world.http.sent().is_empty(), "nothing sent");
 }
 
 #[test]

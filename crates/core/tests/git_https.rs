@@ -164,6 +164,27 @@ impl Setup {
         self.git.ok(&work, &["push", "-q", repo, "main"]);
     }
 
+    /// Someone else brings a manifest into the ICM or takes it away.
+    fn manifest_on_the_server(&self, text: Option<&str>) {
+        let work = self.repo.with_extension("work");
+        let repo = self.repo.to_str().unwrap();
+        self.git.ok(&work, &["pull", "-q", repo, "main"]);
+        match text {
+            Some(text) => {
+                std::fs::write(work.join("icm.toml"), text).unwrap();
+                self.git.ok(&work, &["add", "icm.toml"]);
+            }
+            None => {
+                self.git.ok(&work, &["rm", "-q", "icm.toml"]);
+            }
+        }
+        // Something stays in the ICM without the manifest too.
+        std::fs::write(work.join("README.md"), "Muster\n").unwrap();
+        self.git.ok(&work, &["add", "README.md"]);
+        self.git.commit(&work, "Manifest");
+        self.git.ok(&work, &["push", "-q", repo, "main"]);
+    }
+
     fn head_on_the_server(&self) -> String {
         self.git
             .ok(&self.repo, &["log", "-1", "--format=%s|%ae|%ce", "main"])
@@ -226,6 +247,31 @@ fn files_under(folder: &Path, places: &mut Vec<(PathBuf, Vec<u8>)>) {
 
 fn text(out: &Output) -> String {
     String::from_utf8_lossy(&[&out.stdout[..], &out.stderr[..]].concat()).into_owned()
+}
+
+/// The ICMs of the cloud and of the template have none today.
+#[test]
+fn an_icm_without_a_manifest_is_fetched_and_a_pull_brings_its_tools() {
+    let setup = setup();
+    setup.manifest_on_the_server(None);
+    setup.fetch().unwrap();
+    assert!(setup.clone.join("README.md").is_file());
+    let app = setup.app();
+    let status = app.status().unwrap();
+    assert_eq!(status.icm.name, "Müller's & Söhne");
+    assert_eq!(status.icm.manifest, None);
+    assert!(status.tools.is_empty());
+
+    // Every version is named, so the status asks no server for one.
+    setup.manifest_on_the_server(Some(SPEC_EXAMPLE));
+    setup.git.ok(&setup.clone, &["pull", "-q"]);
+    let status = app.status().unwrap();
+    assert_eq!(status.icm.name, "Muster Bau");
+    assert_eq!(status.tools.len(), 3);
+
+    setup.manifest_on_the_server(None);
+    setup.git.ok(&setup.clone, &["pull", "-q"]);
+    assert_eq!(app.status().unwrap().icm.manifest, None);
 }
 
 #[test]

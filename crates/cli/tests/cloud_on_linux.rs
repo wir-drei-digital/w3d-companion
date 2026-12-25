@@ -1,9 +1,9 @@
-//! On Linux the sign-in outlives the command that made it: `w3d` connects by
-//! code at a small cloud on 127.0.0.1, and the next calls still know it. Every
-//! path lies in a temporary home.
+//! `w3d` itself, connected to a small cloud on 127.0.0.1: on Linux the sign-in
+//! lies in a file, so it outlives the command that made it. Every path lies in
+//! a temporary home, and git is a script of the test.
 //!
 //! Only on Linux: elsewhere this program has the real keychain of the person,
-//! which no test may touch. So the test is ignored there, and does nothing even
+//! which no test may touch. So the tests are ignored there, and do nothing even
 //! when someone asks for the ignored ones.
 #![cfg(unix)]
 
@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 /// What the cloud was asked: path and body.
 type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
-/// A cloud that takes one connection after the other, for a minute at most.
-fn cloud() -> (String, Asked) {
+/// A cloud that takes one connection after the other, for a minute at most,
+/// and hands out tokens of this kind.
+fn cloud(kind: &'static str) -> (String, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     listener.set_nonblocking(true).unwrap();
@@ -30,7 +31,7 @@ fn cloud() -> (String, Asked) {
         while Instant::now() < end {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    let _ = answer(stream, &seen);
+                    let _ = answer(stream, &seen, kind);
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
@@ -39,7 +40,7 @@ fn cloud() -> (String, Asked) {
     (origin, asked)
 }
 
-fn answer(stream: TcpStream, asked: &Asked) -> std::io::Result<()> {
+fn answer(stream: TcpStream, asked: &Asked, kind: &str) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -64,22 +65,23 @@ fn answer(stream: TcpStream, asked: &Asked) -> std::io::Result<()> {
         .lock()
         .unwrap()
         .push((path.clone(), String::from_utf8_lossy(&body).into_owned()));
+    let tokens = |n: usize| format!(r#"{{"{kind}":"token-{n}","refresh_token":"refresh-{n}"}}"#);
     let (status, body) = match path.as_str() {
         // The code runs out soon, so a call that never hears of it ends too.
         "/api/auth/device/start" => (
             200,
-            r#"{"user_code":"ABCD-EFGH","device_code":"dev-1","expires_in":20,"interval":1}"#,
+            r#"{"user_code":"ABCD-EFGH","device_code":"dev-1","expires_in":20,"interval":1}"#
+                .to_string(),
         ),
-        "/api/auth/device/poll" => (
+        "/api/auth/device/poll" => (200, tokens(0)),
+        "/api/auth/refresh" => (200, tokens(1)),
+        "/api/auth/sign_out" => (204, String::new()),
+        "/api/icms" => (
             200,
-            r#"{"runner_token":"runner-0","refresh_token":"refresh-0"}"#,
+            r#"{"data":[{"id":"icm_1","type":"icm","attributes":{"name":"Muster Bau","remote_url":"https://git.example.com/muster-bau.git"}}]}"#
+                .to_string(),
         ),
-        "/api/auth/refresh" => (
-            200,
-            r#"{"runner_token":"runner-1","refresh_token":"refresh-1"}"#,
-        ),
-        "/api/auth/sign_out" => (204, ""),
-        _ => (404, ""),
+        _ => (404, String::new()),
     };
     let mut stream = stream;
     write!(
@@ -95,7 +97,7 @@ fn w3d(home: &Path, args: &[&str]) -> Output {
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("PATH", home.join("empty-path"))
+        .env("PATH", home.join("programs"))
         .output()
         .unwrap()
 }
@@ -125,7 +127,7 @@ fn the_next_call_still_knows_the_sign_in_and_disconnect_deletes_it() {
     let home = home.path();
     let folder = home.join(".config/w3d");
     let file = folder.join("sign-in.json");
-    let (origin, asked) = cloud();
+    let (origin, asked) = cloud("runner_token");
 
     let connected = done(home, &["cloud", "connect", "--code", &origin]);
     let place = file.display().to_string();
@@ -157,4 +159,50 @@ fn the_next_call_still_knows_the_sign_in_and_disconnect_deletes_it() {
     assert!(renewed.len() == 1 && renewed[0].contains("refresh-0"));
     let ended = sent("/api/auth/sign_out");
     assert!(ended.len() == 1 && ended[0].contains("refresh-1"));
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux keeps the sign-in in a file"
+)]
+fn an_icm_without_a_manifest_is_fetched_with_exit_0() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    // `git clone … -- <remote> <folder>`: only the folder, nothing in it.
+    let git = home.join("programs").join("git");
+    std::fs::create_dir_all(git.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\nfor last; do :; done\nexec /bin/mkdir -p \"$last\"\n";
+    std::fs::write(&git, script).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (origin, _) = cloud("access_token");
+    done(home, &["cloud", "connect", "--code", &origin]);
+
+    let fetch = |folder: &str, json: &[&str]| {
+        let folder = home.join(folder);
+        let mut args = vec!["cloud", "fetch", "Muster Bau", folder.to_str().unwrap()];
+        args.extend(json);
+        let out = w3d(home, &args);
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{error}");
+        (String::from_utf8(out.stdout).unwrap(), error)
+    };
+    let sentence = "Dieses ICM nennt keine Werkzeuge: Im Ordner liegt keine icm.toml.";
+    let (stdout, stderr) = fetch("eins", &[]);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout}");
+    assert!(lines[0].starts_with("Geholt und gewählt: eins ("));
+    assert_eq!(lines[1], sentence);
+    assert_eq!(stderr, "");
+
+    let (stdout, stderr) = fetch("zwei", &["--json"]);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(json["name"], "zwei");
+    assert_eq!(json.get("manifest"), Some(&serde_json::Value::Null));
+    assert_eq!(stderr, format!("{sentence}\n"));
+    assert!(done(home, &["status"]).starts_with("zwei  "));
 }
