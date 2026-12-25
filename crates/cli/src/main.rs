@@ -388,7 +388,11 @@ fn cloud(app: &App, command: CloudCmd) -> Result<(), Error> {
                 interactive: std::io::stderr().is_terminal(),
                 on_line: None,
             };
-            let info = app.cloud_fetch(&icm, Target::Folder(folder), options)?;
+            let fetched = app.cloud_fetch(&icm, Target::Folder(folder), options);
+            for note in app.take_notes() {
+                eprintln!("Hinweis: {}", note.message);
+            }
+            let info = fetched?;
             if json {
                 println!("{}", serde_json::to_string(&info).expect("serializes"));
             } else {

@@ -678,3 +678,119 @@ fn what_the_helper_says_is_the_sentence_of_the_failed_clone() {
         "{error}"
     );
 }
+
+// The address the cloud accepts commits from (`commit_address` of `/api/me`).
+
+/// Fetches from the own cloud where `/api/me` answers `me`: the settings
+/// `user.…` of the clone, and the notes for the person.
+fn identity_from(me: Reply) -> (Vec<String>, Vec<String>) {
+    let world = World::new();
+    connected_with(&world, &list_with(OWN));
+    world.http.get(&format!("{HUB}/api/me"), me);
+    put_git(&world);
+    let runner = cloning_git();
+    let app = app_with_helper(&world, runner.clone());
+    app.cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+        .unwrap();
+    let args = runner.commands.lock().unwrap()[0].args.clone();
+    let end = args.iter().position(|a| a == "--").unwrap();
+    let user = args[..end]
+        .iter()
+        .filter(|a| a.starts_with("user."))
+        .cloned()
+        .collect();
+    let notes = app.take_notes().into_iter().map(|h| h.message).collect();
+    assert!(app.take_notes().is_empty(), "each note is said once");
+    (user, notes)
+}
+
+fn me_with(address: &str, name: &str) -> Reply {
+    let me = serde_json::json!({
+        "name": name, "email": "anna@example.com", "commit_address": address
+    });
+    reply(200, me.to_string())
+}
+
+#[test]
+fn a_clone_from_the_cloud_commits_with_the_address_the_cloud_names() {
+    let (user, notes) = identity_from(me_with(
+        "prs_01.a-b@git.muster.wirdrei.cloud",
+        "Anna Müller = Chefin",
+    ));
+    assert_eq!(
+        user,
+        [
+            "user.email=prs_01.a-b@git.muster.wirdrei.cloud",
+            "user.name=Anna Müller = Chefin"
+        ]
+    );
+    assert_eq!(notes, Vec::<String>::new());
+}
+
+#[test]
+fn a_name_becomes_one_plain_line_or_the_name_of_the_account() {
+    let name = |raw: &str| {
+        let (user, _) = identity_from(me_with("anna@git.muster.wirdrei.cloud", raw));
+        user[1].clone()
+    };
+    assert_eq!(
+        name(" Anna\n[core]\u{1b}\u{202e} Muster "),
+        "user.name=Anna [core] Muster"
+    );
+    assert_eq!(name("\n \t"), "user.name=anna");
+    let without = reply(200, r#"{"commit_address":"anna@git.muster.wirdrei.cloud"}"#);
+    assert_eq!(identity_from(without).0[1], "user.name=anna");
+}
+
+#[test]
+fn without_a_proper_address_the_icm_comes_all_the_same_and_a_sentence_says_what_does_not_work() {
+    let odd = [
+        "",
+        "anna@example.com",
+        "anna@muster.wirdrei.cloud",
+        "anna@git.muster.wirdrei.cloud.evil.example",
+        "anna@evil-git.muster.wirdrei.cloud",
+        "anna@GIT.muster.wirdrei.cloud",
+        "anna@x@git.muster.wirdrei.cloud",
+        "@git.muster.wirdrei.cloud",
+        "Anna@git.muster.wirdrei.cloud",
+        "-anna@git.muster.wirdrei.cloud",
+        ".anna@git.muster.wirdrei.cloud",
+        "an na@git.muster.wirdrei.cloud",
+        "anna\n@git.muster.wirdrei.cloud",
+        "änna@git.muster.wirdrei.cloud",
+        "anna@git.muster.wirdrei.cloud\n",
+    ];
+    let mut answers: Vec<Reply> = odd.iter().map(|a| me_with(a, "Anna")).collect();
+    answers.push(reply(200, r#"{"name":"Anna","email":"anna@example.com"}"#));
+    answers.push(reply(200, r#"{"commit_address":7}"#));
+    answers.push(reply(500, "kaputt"));
+    answers.push(Reply::Offline);
+    for me in answers {
+        let (user, notes) = identity_from(me);
+        assert_eq!(user, Vec::<String>::new());
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("«Muster Bau»") && notes[0].contains("git push"),
+            "{notes:?}"
+        );
+    }
+}
+
+#[test]
+fn for_an_icm_elsewhere_the_cloud_is_not_asked_for_an_address() {
+    let world = World::new();
+    connected_with(&world, &list_with(REMOTE));
+    world.http.get(
+        &format!("{HUB}/api/me"),
+        me_with("anna@git.muster.wirdrei.cloud", "Anna"),
+    );
+    put_git(&world);
+    let runner = cloning_git();
+    let app = app_with_helper(&world, runner.clone());
+    app.cloud_fetch("Muster Bau", Target::Folder(target(&world)), quiet())
+        .unwrap();
+    assert_eq!(world.http.count(&format!("{HUB}/api/me")), 0);
+    assert_eq!(runner.commands.lock().unwrap()[0].args.len(), 4);
+    assert!(app.take_notes().is_empty());
+}

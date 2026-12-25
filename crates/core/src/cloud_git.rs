@@ -8,6 +8,7 @@
 //! The token is made anew for each call of git and stands in no file, no
 //! argument and no message; it goes only to the standard output git reads.
 use crate::cloud::{self, Refresh};
+use crate::frame::one_line;
 use crate::ports::{Os, Secret};
 use crate::{lock, App, Error};
 use std::io::Read;
@@ -71,6 +72,28 @@ pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[St
         sh_quoted(origin)
     );
     Some([format!("{key}="), format!("{key}={line}")])
+}
+
+/// Who commits in a clone from the cloud at `origin`, from its `GET /api/me`:
+/// name and address. The cloud takes only commits from `<actor>@<git host>`;
+/// `None` when it names no address of just this form.
+fn committer(me: &serde_json::Value, origin: &str) -> Option<(String, String)> {
+    let address = me.get("commit_address")?.as_str()?;
+    let (actor, host) = address.split_once('@')?;
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let proper = actor.bytes().next().is_some_and(plain)
+        && actor.bytes().all(|b| plain(b) || b"._-".contains(&b));
+    if !proper || host != git_host(origin)? {
+        return None;
+    }
+    let name = one_line(me.get("name").and_then(|n| n.as_str()).unwrap_or(""));
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let name = if words.is_empty() {
+        actor.to_string()
+    } else {
+        words.join(" ")
+    };
+    Some((name, address.to_string()))
 }
 
 /// Why the helper gives git no token, each with one sentence that says what to
@@ -225,6 +248,12 @@ impl App {
             Some(origin) => HelperAnswer::stop(Stop::NotConnected, &origin),
             None => HelperAnswer::nothing(),
         }
+    }
+
+    /// The two settings that make a commit in the clone one the cloud takes.
+    pub(crate) fn committer_settings(&self, origin: &str) -> Option<[String; 2]> {
+        let (name, address) = committer(&self.me(origin)?, origin)?;
+        Some([format!("user.email={address}"), format!("user.name={name}")])
     }
 
     /// A fresh access token for the git of the cloud at `origin`.

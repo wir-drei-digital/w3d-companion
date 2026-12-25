@@ -15,7 +15,7 @@
 use crate::cloud_git::{self, Stop};
 use crate::ports::{printable, Command, LineSink, Os};
 use crate::status::IcmInfo;
-use crate::{App, Error};
+use crate::{App, Error, Hint};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -296,7 +296,9 @@ impl App {
     /// `git clone` from its own remote, and makes the folder the ICM of the
     /// app. Only a remote of the list, only over https. A clone from the git of
     /// the connected cloud carries the helper for its token in its own config,
-    /// so `git pull` and `git push` work there afterwards.
+    /// so `git pull` and `git push` work there afterwards, and the address the
+    /// cloud takes commits from. When the cloud names none, a note says so
+    /// (`take_notes`).
     pub fn cloud_fetch(
         &self,
         which: &str,
@@ -363,8 +365,14 @@ impl App {
         if own.is_some() || !options.interactive {
             env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
         }
+        let mut nameless = false;
         if let Some(origin) = &own {
-            for setting in self.helper_settings(origin, &name)? {
+            let mut settings = self.helper_settings(origin, &name)?.to_vec();
+            match self.committer_settings(origin) {
+                Some(committer) => settings.extend(committer),
+                None => nameless = true,
+            }
+            for setting in settings {
                 args.extend(["-c".into(), setting]);
             }
             // No window that asks for a password either, and messages in
@@ -406,6 +414,12 @@ impl App {
         if let Some(message) = failed {
             clean_up(&folder, &before);
             return Err(Error::failed(message));
+        }
+        if nameless {
+            self.note(Hint::new(
+                "commit_address",
+                format!("Die Cloud hat nicht genannt, mit welcher Adresse du Änderungen an «{name}» machst, darum lehnt sie eigene Änderungen (git push) vorerst ab."),
+            ));
         }
         self.use_icm(&folder).map_err(|e| match e {
             Error::NoManifest(_) => Error::failed(format!(

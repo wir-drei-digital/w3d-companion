@@ -79,7 +79,8 @@ pub struct App {
     fetch_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     /// The `w3d` git asks for the token of the cloud (`cloud_git`).
     git_helper: Option<PathBuf>,
-    /// Sentences for the next status (a broken config that went aside).
+    /// Sentences for the next status (a broken config that went aside, a clone
+    /// the cloud takes no commits from).
     notes: std::sync::Mutex<Vec<Hint>>,
 }
 
@@ -164,11 +165,24 @@ impl App {
     pub(crate) fn config(&self) -> Config {
         let mut config = Config::load(self.env.as_ref());
         if let Some(broken) = config.broken.take() {
-            if let Ok(mut notes) = self.notes.lock() {
-                notes.push(Hint::new("config_broken", broken));
-            }
+            self.note(Hint::new("config_broken", broken));
         }
         config
+    }
+
+    pub(crate) fn note(&self, note: Hint) {
+        if let Ok(mut notes) = self.notes.lock() {
+            notes.push(note);
+        }
+    }
+
+    /// The sentences that wait for the next status, each once: for a command
+    /// that ends without one.
+    pub fn take_notes(&self) -> Vec<Hint> {
+        self.notes
+            .lock()
+            .map(|mut notes| std::mem::take(&mut *notes))
+            .unwrap_or_default()
     }
 
     /// Remembers the ICM in `folder` and makes it the current one.
@@ -226,9 +240,7 @@ impl App {
         }
         let cloud = self.config().cloud.map(|c| c.origin);
         let mut hints = manifest.hints;
-        if let Ok(mut notes) = self.notes.lock() {
-            hints.append(&mut notes);
-        }
+        hints.append(&mut self.take_notes());
         Ok(Status {
             icm,
             cloud,

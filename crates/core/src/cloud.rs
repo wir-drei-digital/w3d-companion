@@ -684,6 +684,14 @@ impl App {
         }
     }
 
+    /// The answer of `GET /api/me`, when the cloud gives one.
+    pub(crate) fn me(&self, origin: &str) -> Option<serde_json::Value> {
+        match self.authorized_get(origin, "/api/me", None) {
+            Ok(Authorized::Response(r)) if r.status == 200 => r.read_all().ok().and_then(json),
+            _ => None,
+        }
+    }
+
     fn me_request(&self, origin: &str, access: &Secret) -> HttpRequest {
         HttpRequest::get(format!("{origin}/api/me"))
             .header("authorization", format!("Bearer {}", access.expose()))

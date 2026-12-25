@@ -13,6 +13,8 @@ use w3d_core::App;
 const HUB: &str = "https://cloud.example.com";
 const ICM: &str = "icm_0123456789abcdefghij.git";
 const KEY: &str = "credential.https://git.cloud.example.com.helper";
+/// A name with signs a config file reads as its own.
+const NAME: &str = r##"Anna "Ä" #1; \ Müller"##;
 /// What git asks a helper for.
 const OWN: &str = "protocol=https\nhost=git.cloud.example.com\n\n";
 const FOREIGN: &str = "protocol=https\nhost=git.example.com\n\n";
@@ -78,6 +80,14 @@ impl Setup {
         self.world
             .http
             .get(&format!("{HUB}/api/icms"), reply(200, list));
+        let me = serde_json::json!({
+            "name": NAME,
+            "email": "anna@example.com",
+            "commit_address": "prs_1@git.cloud.example.com",
+        });
+        self.world
+            .http
+            .get(&format!("{HUB}/api/me"), reply(200, me.to_string()));
         self.world
             .env
             .path
@@ -157,6 +167,22 @@ fn git_asks_the_helper_of_the_clone_and_no_helper_of_the_system() {
     assert!(foreign.contains("password=eigenes"), "{foreign}");
     assert_eq!(noted(&setup.spy(), "args"), "get\n");
     assert_eq!(noted(&setup.program, "args").lines().count(), 2);
+}
+
+#[test]
+fn a_commit_in_the_clone_carries_the_address_of_the_cloud() {
+    let setup = setup("");
+    let global = std::fs::read(setup.git.global_config()).unwrap();
+    setup.fetch();
+    std::fs::write(setup.clone.join("neu.md"), "neu").unwrap();
+    setup.git.ok(&setup.clone, &["add", "neu.md"]);
+    setup.git.ok(&setup.clone, &["commit", "-q", "-m", "Neu"]);
+    let who = setup
+        .git
+        .ok(&setup.clone, &["log", "-1", "--format=%an|%ae|%cn|%ce"]);
+    let address = "prs_1@git.cloud.example.com";
+    assert_eq!(who, format!("{NAME}|{address}|{NAME}|{address}\n"));
+    assert_eq!(std::fs::read(setup.git.global_config()).unwrap(), global);
 }
 
 #[test]
