@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex};
 use w3d_core::ports::{Command, Env, Output as Ran, Runner};
 use w3d_core::real::RealEnv;
 
@@ -13,6 +14,8 @@ pub struct Git {
     pub home: PathBuf,
     /// Variables on top of the fixed ones (a proxy, a certificate).
     pub vars: Vec<(String, String)>,
+    /// Everything git printed so far.
+    pub said: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Git {
@@ -25,6 +28,7 @@ impl Git {
             program: w3d_core::fetch::find_git(&RealEnv).expect("the tests need git"),
             home,
             vars: Vec::new(),
+            said: Arc::default(),
         }
     }
 
@@ -59,7 +63,14 @@ impl Git {
             .spawn()
             .unwrap();
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-        child.wait_with_output().unwrap()
+        self.heard(child.wait_with_output().unwrap())
+    }
+
+    fn heard(&self, out: Output) -> Output {
+        let mut said = self.said.lock().unwrap();
+        said.extend(&out.stdout);
+        said.extend(&out.stderr);
+        out
     }
 
     pub fn run(&self, folder: &Path, args: &[&str]) -> Output {
@@ -126,6 +137,7 @@ impl Runner for Git {
             .envs(command.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .output()
+            .map(|out| self.heard(out))
             .map_err(|e| e.to_string())?;
         Ok(Ran {
             code: out.status.code(),

@@ -2,6 +2,8 @@
 //! recording runner over `fixtures/fakecli`, an in-memory keychain.
 #![allow(dead_code)]
 #[cfg(unix)]
+pub mod cloud;
+#[cfg(unix)]
 pub mod git;
 #[cfg(unix)]
 pub mod tls;

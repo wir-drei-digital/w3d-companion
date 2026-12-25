@@ -31,44 +31,28 @@ impl Tls {
     /// A new authority in `dir` and a certificate of it for `host`.
     pub fn new(dir: &Path, host: &str) -> Tls {
         std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(
-            dir.join("openssl.cnf"),
-            format!(
-                "[req]\ndistinguished_name = name\nprompt = no\n[name]\nCN = Test\n\
+        // Two names: a certificate with the name of its authority would pass for
+        // self-signed.
+        for (file, name) in [("ca.cnf", "Test"), ("leaf.cnf", host)] {
+            let text = format!(
+                "[req]\ndistinguished_name = name\nprompt = no\n[name]\nCN = {name}\n\
                  [ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n\
                  [leaf]\nbasicConstraints = CA:FALSE\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:{host}\n"
-            ),
-        )
-        .unwrap();
-        let key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"];
-        let common = ["-nodes", "-config", "openssl.cnf"];
-        let ca = ["-x509", "-days", "2", "-extensions", "ca", "-keyout"];
-        let files = ["ca.key", "-out", "ca.pem"];
-        openssl(dir, &[&["req"], &key[..], &common, &ca, &files].concat());
-        let files = ["-keyout", "leaf.key", "-out", "leaf.csr"];
-        openssl(dir, &[&["req"], &key[..], &common, &files].concat());
-        openssl(
-            dir,
-            &[
-                "x509",
-                "-req",
-                "-in",
-                "leaf.csr",
-                "-CA",
-                "ca.pem",
-                "-CAkey",
-                "ca.key",
-                "-CAcreateserial",
-                "-days",
-                "2",
-                "-extfile",
-                "openssl.cnf",
-                "-extensions",
-                "leaf",
-                "-out",
-                "leaf.pem",
-            ],
-        );
+            );
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        // RSA: the openssl of a Mac (LibreSSL) writes EC keys rustls does not read.
+        let new = ["req", "-newkey", "rsa:2048", "-nodes", "-config"];
+        let ca = ["ca.cnf", "-x509", "-days", "2", "-extensions", "ca"];
+        let files = ["-keyout", "ca.key", "-out", "ca.pem"];
+        openssl(dir, &[&new[..], &ca, &files].concat());
+        let files = ["leaf.cnf", "-keyout", "leaf.key", "-out", "leaf.csr"];
+        openssl(dir, &[&new[..], &files].concat());
+        let sign = ["x509", "-req", "-in", "leaf.csr", "-days", "2"];
+        let by = ["-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial"];
+        let as_leaf = ["-extfile", "leaf.cnf", "-extensions", "leaf"];
+        let out = ["-out", "leaf.pem"];
+        openssl(dir, &[&sign[..], &by, &as_leaf, &out].concat());
         let cert = CertificateDer::from_pem_file(dir.join("leaf.pem")).unwrap();
         let key = PrivateKeyDer::from_pem_file(dir.join("leaf.key")).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());
