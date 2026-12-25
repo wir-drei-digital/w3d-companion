@@ -105,14 +105,14 @@ check() {
 	for platform in $platforms; do
 		name="$(archive_name "$version" "${platform%_*}" "${platform#*_}")"
 		[[ "$name" =~ $name_rule ]] ||
-			die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
+			die "Der Name «${name}» passt nicht zur Regel aus docs/manifest.md."
 	done
 	pkg="$(json_version "$root/app/package.json")"
 	conf="$(json_version "$root/app/src-tauri/tauri.conf.json")"
 	[ "$pkg" = "$version" ] ||
-		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/package.json sagt «$pkg»."
+		die "Die Versionen weichen ab: Cargo.toml sagt «${version}», app/package.json sagt «${pkg}»."
 	[ "$conf" = "$version" ] ||
-		die "Die Versionen weichen ab: Cargo.toml sagt «$version», app/src-tauri/tauri.conf.json sagt «$conf»."
+		die "Die Versionen weichen ab: Cargo.toml sagt «${version}», app/src-tauri/tauri.conf.json sagt «${conf}»."
 	printf 'OK: Version %s, Archive w3d_%s_<os>_<arch>.tar.gz passen zur Regel.\n' "$version" "$version"
 }
 
@@ -135,7 +135,7 @@ trap cleanup EXIT
 stamp_epoch() {
 	if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
 		[[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] ||
-			die "SOURCE_DATE_EPOCH muss eine Zahl in Sekunden sein, nicht «$SOURCE_DATE_EPOCH»."
+			die "SOURCE_DATE_EPOCH muss eine Zahl in Sekunden sein, nicht «${SOURCE_DATE_EPOCH}»."
 		printf '%s' "$SOURCE_DATE_EPOCH"
 	elif command -v git >/dev/null 2>&1 && git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
 		git -C "$root" log -1 --format=%ct
@@ -160,7 +160,7 @@ pack() { # binary os arch version
 	local binary="$1" os="$2" arch="$3" version="$4"
 	local name stage
 	name="$(archive_name "$version" "$os" "$arch")"
-	[[ "$name" =~ $name_rule ]] || die "Der Name «$name» passt nicht zur Regel aus docs/manifest.md."
+	[[ "$name" =~ $name_rule ]] || die "Der Name «${name}» passt nicht zur Regel aus docs/manifest.md."
 	[ -s "$binary" ] || die "Das Programm für $os/$arch fehlt: $binary."
 	stage="$work/stage_${os}_${arch}"
 	mkdir -p "$stage"
@@ -249,7 +249,7 @@ have_buildkit() {
 build_linux() { # version
 	local version="$1" out
 	have_buildkit ||
-		die "BuildKit fehlt: «$buildctl_cmd» ist nicht zu finden. Setz BUILDCTL auf dein buildctl oder einen Wrapper."
+		die "BuildKit fehlt: «${buildctl_cmd}» ist nicht zu finden. Setz BUILDCTL auf dein buildctl oder einen Wrapper."
 	out="$work/linux"
 	mkdir -p "$out"
 	"$buildctl_cmd" build \
@@ -290,7 +290,7 @@ while [ $# -gt 0 ]; do
 done
 case "$only" in
 "" | macos | linux) ;;
-*) wrong_call "--only kennt nur macos oder linux, nicht «$only»." ;;
+*) wrong_call "--only kennt nur macos oder linux, nicht «${only}»." ;;
 esac
 
 if [ "$do_check" = 1 ]; then
@@ -319,7 +319,7 @@ if [ "$only" = "" ] || [ "$only" = "linux" ]; then
 		build_linux "$version"
 		built_any=1
 	else
-		say "Übersprungen: Linux, kein BuildKit gefunden («$buildctl_cmd»). Setz BUILDCTL oder ruf --only linux, sobald BuildKit da ist."
+		say "Übersprungen: Linux, kein BuildKit gefunden («${buildctl_cmd}»). Setz BUILDCTL oder ruf --only linux, sobald BuildKit da ist."
 	fi
 fi
 [ "$built_any" = 1 ] || die "Nichts gebaut: Auf diesem Rechner geht weder macOS noch Linux."
