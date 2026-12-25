@@ -173,9 +173,12 @@ git config:
 	name = <your name>
 ```
 
-- The empty `helper` drops every other credential helper for this host, so no keychain of git stores
-  the token. The second one asks `w3d` each time git needs a sign-in: it renews the connection of this
-  machine and gives git a token that holds for 15 minutes. The token stands in no file and no argument.
+- The empty `helper` drops, for this host, every credential helper from the git config of the system
+  and from yours, so none of them stores the token. One you give for a single call, with `git -c` or
+  through the environment, comes after it, and git shows it the token too.
+- The second `helper` asks `w3d` each time git needs a sign-in: it renews the connection of this
+  machine and gives git a token that holds for 15 minutes. `w3d` writes the token to no file and no
+  argument.
 - For any other host, name or port the helper says nothing. What git asks it to store it ignores.
   The `username` is the same for everyone and keeps a `credential.username` of yours out of it.
 - `followRedirects = false` keeps git at this host: git follows a redirect before it signs in, so your

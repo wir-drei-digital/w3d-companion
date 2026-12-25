@@ -50,13 +50,14 @@ fn sh_quoted(text: &str) -> String {
 }
 
 /// The settings `git clone -c` writes into the config of the clone: the first
-/// one, empty, drops every helper of the system for this host, so none ever
-/// stores the token; the second one names `program`; the third one the user, so
-/// a `credential.username` the person set for all servers does not count here.
-/// The last one keeps git from following a redirect of this host: git does so
-/// before the sign-in, and the helper of the person would then sign in at
-/// whatever server it leads to. `None` when `program` is no existing file with
-/// an absolute path of plain text.
+/// one, empty, drops every helper from the config of the system and of the
+/// person for this host, so none of them stores the token (one given on the
+/// command line or by environment comes after it); the second one names
+/// `program`; the third one the user, so a `credential.username` the person set
+/// for all servers does not count here. The last one keeps git from following a
+/// redirect of this host: git does so before the sign-in, and the helper of the
+/// person would then sign in at whatever server it leads to. `None` when
+/// `program` is no existing file with an absolute path of plain text.
 pub(crate) fn clone_settings(os: Os, program: &Path, origin: &str) -> Option<[String; 4]> {
     let host = git_host(origin)?;
     let key = format!("credential.https://{host}");
