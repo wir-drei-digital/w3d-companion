@@ -122,7 +122,8 @@ fn a_tag_hidden_by_slashes_invisible_characters_dashes_or_wide_letters_is_defuse
             format!("\u{ff1c}\u{ff0f}{tag}\u{ff1e}"),
         ];
         for c in [
-            '\0', '\u{1b}', '\u{ad}', '\u{200b}', '\u{200d}', '\u{202e}', '\u{2060}', '\u{feff}',
+            '\0', '\u{1b}', '\u{ad}', ' ', '\n', '\u{a0}', '\u{2028}', '\u{2029}', '\u{200b}',
+            '\u{200d}', '\u{202e}', '\u{2060}', '\u{feff}',
         ] {
             evil.push(format!("<{c}/{tag}>"));
             evil.push(format!("</{c}{tag}>"));
@@ -152,6 +153,7 @@ fn text_that_is_no_tag_of_the_frame_stays_unchanged() {
     for text in [
         "<b>fett</b> und <br/>",
         "a < b, b > a, a <- b, 1 <\u{2212} 2",
+        "a < mail content, <mail content>, <message>, < trigger >",
         "Anna Muster <x@example.com>",
         "<mail@example.com> <message@example.com> <trigger@example.com>",
         "<//example.com/mail-content>",

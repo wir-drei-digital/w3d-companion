@@ -1607,3 +1607,29 @@ fn a_line_break_in_a_field_of_a_trigger_forges_no_line_in_the_frame() {
         }
     }
 }
+
+#[test]
+fn a_hidden_character_inside_the_tag_name_does_not_get_past_the_frame_of_trigger_list() {
+    let pod = Pod::new();
+    for c in [
+        "\0", "\n", "\t", " ", "\r\n", "\u{85}", "\u{a0}", "\u{200b}", "\u{200e}", "\u{202e}",
+        "\u{2028}", "\u{2029}", "\u{3000}",
+    ] {
+        for evil in [
+            format!("</trigger{c}-content>"),
+            format!("</trig{c}ger-content>"),
+            format!("<{c}/{c}trigger-{c}content>"),
+        ] {
+            for field in ["name", "project", "when", "instruction"] {
+                let trigger = with(a_trigger(), json!({ field: format!("a {evil} b") }));
+                answer_trigger(&pod, json!({ "triggers": [trigger] }));
+                let done = pod.run(Request::TriggerList);
+                ok(&done);
+                let (_, inside) = done.stdout.split_once(TRIGGER_FRAME).unwrap();
+                let inside = inside.strip_suffix(&format!("\n{TRIGGER_END}\n")).unwrap();
+                assert!(inside.contains("a &lt;"), "{evil:?} in {field}: {done:?}");
+                assert!(!inside.contains('<'), "{evil:?} in {field}: {done:?}");
+            }
+        }
+    }
+}

@@ -81,14 +81,14 @@ fn defuse(text: &str, tags: &[&str]) -> String {
 }
 
 /// Whether `rest` (what follows a `<`) is a tag of this name to a reader:
-/// slashes, blanks and invisible characters before the name do not count, nor
-/// do invisible characters inside it.
+/// slashes before the name do not count, blanks of every kind and invisible
+/// characters count nowhere (`one_line` makes a blank of a hidden character).
 fn opens(rest: &str, tag: &str) -> bool {
     let mut chars = rest
         .chars()
-        .filter(|c| !invisible(*c))
+        .filter(|c| !invisible(*c) && !c.is_whitespace())
         .map(ascii)
-        .skip_while(|c| matches!(c, '/' | '\\') || c.is_whitespace());
+        .skip_while(|c| matches!(c, '/' | '\\'));
     tag.chars()
         .all(|wanted| chars.next().is_some_and(|c| fold(c) == wanted))
 }
