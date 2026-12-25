@@ -191,7 +191,7 @@
     </div>
     {#if copied}<p class="quiet">{copied}</p>{/if}
     <p class="quiet">
-      Die App wartet auf die Bestätigung. Mit einem Code zeigt die Cloud diesem Rechner die Liste der ICMs
+      Die App wartet auf die Bestätigung. Mit einem Code zeigt die Cloud diesem Rechner die Liste der Workspaces
       nicht.
     </p>
   </div>

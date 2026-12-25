@@ -106,7 +106,7 @@ const shots = [
     scenario: 'connected-code',
     // Connected by code: the list of the cloud stays empty, and the hint says why.
     act: async (page) => {
-      await page.getByRole('button', { name: 'ICMs der Cloud' }).click();
+      await page.getByRole('button', { name: 'Workspaces der Cloud' }).click();
       await page.getByText('mit einem Code verbunden').waitFor();
     },
   },
@@ -115,7 +115,7 @@ const shots = [
     scenario: 'cloud-list',
     // The ICMs of the cloud, each with its git host and «Holen».
     act: async (page) => {
-      await page.getByRole('button', { name: 'ICMs der Cloud' }).click();
+      await page.getByRole('button', { name: 'Workspaces der Cloud' }).click();
       await page.locator('li[aria-label="Muster Bau"] button', { hasText: 'Holen' }).waitFor();
     },
   },
@@ -125,7 +125,7 @@ const shots = [
     // git fetches: the calm waiting line, its last line and «Abbrechen».
     act: async (page) => {
       await page.evaluate(() => window.backend.hold('cloud_fetch'));
-      await page.getByRole('button', { name: 'ICMs der Cloud' }).click();
+      await page.getByRole('button', { name: 'Workspaces der Cloud' }).click();
       await page.locator('li[aria-label="Muster Bau"] button', { hasText: 'Holen' }).click();
       await page.locator('li[aria-label="Muster Bau"] button', { hasText: 'Abbrechen' }).waitFor();
       await page.evaluate(() => window.backend.emitFetchLine('icm_1', "Cloning into 'muster-bau'..."));
@@ -144,7 +144,7 @@ const shots = [
           'cloud_fetch:icm_2': f['kein Zugang'].replace('«Muster Bau»', '«Muster Treuhand»'),
         };
       });
-      await page.getByRole('button', { name: 'ICMs der Cloud' }).click();
+      await page.getByRole('button', { name: 'Workspaces der Cloud' }).click();
       for (const name of ['Muster Bau', 'Muster Treuhand']) {
         await page.locator(`li[aria-label="${name}"] button`, { hasText: 'Holen' }).click();
         await page.locator(`li[aria-label="${name}"] [role="alert"]`).waitFor();
@@ -163,7 +163,7 @@ const shots = [
           'cloud_fetch:icm_2': f['Ordner nicht leer'].replace('muster-bau', 'muster-treuhand'),
         };
       });
-      await page.getByRole('button', { name: 'ICMs der Cloud' }).click();
+      await page.getByRole('button', { name: 'Workspaces der Cloud' }).click();
       for (const name of ['Muster Bau', 'Muster Treuhand']) {
         await page.locator(`li[aria-label="${name}"] button`, { hasText: 'Holen' }).click();
         await page.locator(`li[aria-label="${name}"] [role="alert"]`).waitFor();

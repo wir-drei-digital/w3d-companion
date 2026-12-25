@@ -29,7 +29,7 @@ export function installShown(tool: ToolStatus): Shown {
     case 'elsewhere':
       return {
         version: i.version,
-        text: 'funktioniert (alter ICM-Ordner)',
+        text: 'funktioniert (alter Ordner der Workspaces)',
         tone: 'good',
         detail: `Liegt in ${i.path} und funktioniert dort. «Nach ~/.icm/bin holen» legt eine Kopie nach ~/.icm/bin, der alte Ordner bleibt, wie er ist.`,
       };
@@ -41,7 +41,7 @@ export function installShown(tool: ToolStatus): Shown {
         detail: null,
       };
     case 'managed_by_icm':
-      return { version: '', text: 'vom ICM mitgebracht', tone: 'good', detail: null };
+      return { version: '', text: 'vom Workspace mitgebracht', tone: 'good', detail: null };
     case 'unreadable':
       return { version: '', text: 'nicht lesbar', tone: 'bad', detail: i.reason };
   }

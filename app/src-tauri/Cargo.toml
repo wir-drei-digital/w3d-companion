@@ -1,6 +1,6 @@
 [package]
 name = "w3d-app"
-description = "The window of w3d: the CLIs of an ICM with version, update and sign-in."
+description = "The window of w3d: the CLIs of a workspace with version, update and sign-in."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

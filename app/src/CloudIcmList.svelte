@@ -81,8 +81,8 @@
   }
 </script>
 
-<section class="cloud-icms" aria-label="ICMs in deiner Cloud">
-  <h2>ICMs in deiner Cloud</h2>
+<section class="cloud-icms" aria-label="Workspaces in deiner Cloud">
+  <h2>Workspaces in deiner Cloud</h2>
   {#if error}
     <p class="error" role="alert">{error}</p>
   {:else if !list}
@@ -135,8 +135,8 @@
     {/each}
     {#if list.icms.length}
       <p class="quiet">
-        «Holen» fragt, wohin das ICM soll, und legt es dort in einen neuen Ordner. Liegt es ausserhalb
-        deiner Cloud, zählt deine eigene Anmeldung beim git-Server. Liegt ein ICM schon auf diesem Rechner?
+        «Holen» fragt, wohin der Workspace soll, und legt ihn dort in einen neuen Ordner. Liegt er ausserhalb
+        deiner Cloud, zählt deine eigene Anmeldung beim git-Server. Liegt ein Workspace schon auf diesem Rechner?
         <button type="button" class="link" disabled={busy || fetching !== null} onclick={onfolder}>Ordner wählen</button>
       </p>
     {:else}

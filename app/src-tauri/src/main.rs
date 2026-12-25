@@ -161,7 +161,7 @@ async fn cloud_fetch(window: tauri::Window, core: Core<'_>, id: String) -> Answe
         dialog
             .dialog()
             .file()
-            .set_title("Wohin soll das ICM?")
+            .set_title("Wohin soll der Workspace?")
             .blocking_pick_folder()
     })
     .await

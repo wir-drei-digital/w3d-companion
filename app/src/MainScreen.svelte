@@ -220,7 +220,7 @@
       {@const who = cloudWho(cloud)}
       <div class="cloud-line">
         <p class="with-mark"><StateMark tone="good" />Cloud: verbunden mit {cloud.origin}</p>
-        <button type="button" class="link" aria-expanded={showIcms} onclick={() => (showIcms = !showIcms)}>ICMs der Cloud</button>
+        <button type="button" class="link" aria-expanded={showIcms} onclick={() => (showIcms = !showIcms)}>Workspaces der Cloud</button>
         <button type="button" class="link" onclick={disconnect}>Trennen</button>
       </div>
       {#if who}<p class="detail">{who}</p>{/if}

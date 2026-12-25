@@ -156,7 +156,7 @@ describe('without an ICM', () => {
     expect(await screen.findByText('Verbunden mit https://muster.wirdrei.cloud.')).toBeTruthy();
     expect(screen.getByText(/Anna Muster/).textContent).toContain('Annas-MacBook-Pro');
     expect(await within(await screen.findByRole('listitem', { name: 'Muster Bau' })).findByRole('button', { name: 'Holen' })).toBeTruthy();
-    expect(screen.getByText(/Liegt ein ICM schon auf diesem Rechner/)).toBeTruthy();
+    expect(screen.getByText(/Liegt ein Workspace schon auf diesem Rechner/)).toBeTruthy();
     expect(backend.names()).toEqual(
       expect.arrayContaining(['cloud_browser_start', 'cloud_browser_wait', 'cloud_icms']),
     );
@@ -265,7 +265,7 @@ describe('fetching an ICM of the cloud', () => {
     const s = scenario('connected');
     s.cloudIcms = cloudList();
     start(s);
-    await fireEvent.click(await screen.findByRole('button', { name: 'ICMs der Cloud' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Workspaces der Cloud' }));
     await holen('Muster Treuhand');
     expect(await screen.findByText('/Users/anna/Dokumente/muster-treuhand')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: /Muster Treuhand/ })).toBeTruthy();
@@ -289,7 +289,7 @@ describe('with an ICM', () => {
     [
       'Klaviyo',
       [
-        'funktioniert (alter ICM-Ordner)',
+        'funktioniert (alter Ordner der Workspaces)',
         'Liegt in /Users/anna/Library/Application Support/icm/klaviyo und funktioniert dort',
         'Anmeldung unbekannt',
         'Die Anmeldung liess sich nicht prüfen. Die Abfrage',
@@ -297,7 +297,7 @@ describe('with an ICM', () => {
       ['Anmelden', 'Nach ~/.icm/bin holen'],
     ],
     ['Google Ads', ['neuer als die geprüfte Version 0.4.0', 'angemeldet'], ['Abmelden']],
-    ['Mail und Kalender', ['vom ICM mitgebracht', 'Die Anmeldung prüft der Workspace selbst.'], []],
+    ['Mail und Kalender', ['vom Workspace mitgebracht', 'Die Anmeldung prüft der Workspace selbst.'], []],
     ['board', ['nicht lesbar', 'Es fehlt «bin»'], []],
   ];
 
@@ -443,7 +443,7 @@ describe('with an ICM', () => {
     backend.open('cloud_browser_wait');
     expect(await screen.findByText('Cloud: verbunden mit https://muster.wirdrei.cloud')).toBeTruthy();
     expect(screen.getByText(/Als Anna Muster/).textContent).toContain('Annas-MacBook-Pro');
-    await fireEvent.click(screen.getByRole('button', { name: 'ICMs der Cloud' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Workspaces der Cloud' }));
     expect(await screen.findByRole('listitem', { name: 'Muster Bau' })).toBeTruthy();
     await fireEvent.click(screen.getByRole('button', { name: 'Trennen' }));
     expect(await screen.findByText('Cloud: nicht verbunden')).toBeTruthy();
@@ -472,7 +472,7 @@ describe('with an ICM', () => {
     expect(await screen.findByText('Cloud: verbunden mit https://muster.wirdrei.cloud')).toBeTruthy();
     // Connected by code: the cloud names nobody, and the list says why it stays empty.
     expect(screen.queryByText(/Als /)).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'ICMs der Cloud' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Workspaces der Cloud' }));
     expect(await screen.findByText(CODE_HINT)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Ordner wählen' })).toBeTruthy();
   });
