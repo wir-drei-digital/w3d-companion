@@ -33,6 +33,16 @@ pub fn dir(env: &dyn Env) -> PathBuf {
     env.config_dir().join("w3d")
 }
 
+/// Creates the folder of `w3d` and what is missing above it. On unix only this
+/// user gets into a folder made here; one that exists stays as it is.
+pub(crate) fn create_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
 fn config_file(env: &dyn Env) -> PathBuf {
     dir(env).join("config.json")
 }
@@ -145,7 +155,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        create_dir(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;

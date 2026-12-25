@@ -344,3 +344,27 @@ fn a_renewal_without_a_new_token_is_not_connected() {
         CloudStatus::Unreachable { .. }
     ));
 }
+
+/// Whoever comes first makes the folder: the config or the cache here, the
+/// lock and the store in tests of their own.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_the_settings_is_only_for_this_user() {
+    use std::os::unix::fs::PermissionsExt;
+    use w3d_core::config::{dir, Cache, Config};
+    type Save = fn(&FakeEnv) -> std::io::Result<()>;
+    let saves: [Save; 2] = [
+        |env| Config::default().save(env),
+        |env| Cache::default().save(env),
+    ];
+    for save in saves {
+        let world = World::new();
+        assert!(!dir(&world.env).exists());
+        save(&world.env).unwrap();
+        let mode = std::fs::metadata(dir(&world.env))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+}

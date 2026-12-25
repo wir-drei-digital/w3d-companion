@@ -36,7 +36,7 @@ pub(crate) fn acquire(path: &Path, wait: Duration) -> Result<Held, Error> {
         ))
     };
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(broken)?;
+        crate::config::create_dir(dir).map_err(broken)?;
     }
     let file = OpenOptions::new()
         .create(true)
@@ -75,5 +75,16 @@ mod tests {
         drop(held);
         drop(acquire(&path, Duration::ZERO).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), b"", "it holds nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_it_makes_is_only_for_this_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("config").join("w3d");
+        let _held = acquire(&folder.join("cloud.lock"), Duration::ZERO).unwrap();
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }
