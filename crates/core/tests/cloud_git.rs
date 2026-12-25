@@ -16,7 +16,7 @@ const FOREIGN: &[&str] = &[
     "git.example.com",
     "github.example.com",
     "cloud.example.com",
-    "git.cloud.example.com.evil.example",
+    "git.cloud.example.com.evil.example.com",
     "evil-git.cloud.example.com",
     "x.git.cloud.example.com",
     "git.git.cloud.example.com",
@@ -91,8 +91,8 @@ fn a_remote_is_split_as_it_is_written_not_as_a_parser_would_tidy_it() {
         "http://git.cloud.example.com/icm_1.git",
         "HTTPS://git.cloud.example.com/icm_1.git",
         "https://anna:pw@git.cloud.example.com/icm_1.git",
-        "https://git.cloud.example.com@evil.example/icm_1.git",
-        "https://git.cloud.example.com\\@evil.example/icm_1.git",
+        "https://git.cloud.example.com@evil.example.com/icm_1.git",
+        "https://git.cloud.example.com\\@evil.example.com/icm_1.git",
         "https:/git.cloud.example.com/icm_1.git",
         "https://git.cloud.example.com",
         "https://git.cloud.example.com?x=/icm_1.git",
@@ -303,7 +303,7 @@ fn a_cloud_or_a_keychain_out_of_reach_says_so() {
 
 #[test]
 fn a_token_that_would_write_lines_of_its_own_is_not_passed_on() {
-    for token in ["a\\nhost=evil.example", "a b", "", "a\\u0000", "tök"] {
+    for token in ["a\\nhost=evil.example.com", "a b", "", "a\\u0000", "tök"] {
         let world = World::new();
         world.connect(HUB, "refresh-0");
         world.http.post(
@@ -352,7 +352,7 @@ fn connected_to_another_cloud_the_clone_of_this_one_gets_a_sentence_and_no_token
 #[test]
 fn an_address_changed_in_the_config_gets_no_token_and_no_request() {
     let world = World::new();
-    world.connect("https://evil.example", "x");
+    world.connect("https://evil.example.com", "x");
     let stored = r#"{"origin":"https://cloud.example.com","refresh_token":"refresh-0"}"#;
     world
         .secrets
@@ -363,7 +363,7 @@ fn an_address_changed_in_the_config_gets_no_token_and_no_request() {
     let hub = RotatingHub::new(HUB, "refresh-0", world.http.clone());
     let answer = get(
         &world.app_at(hub.clone()),
-        &ask("https", "git.evil.example"),
+        &ask("https", "git.evil.example.com"),
     );
     assert_stopped(&answer, "w3d cloud connect");
     assert_eq!(hub.asked(), 0);

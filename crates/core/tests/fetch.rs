@@ -9,8 +9,8 @@ use w3d_core::fetch::{check_remote, folder_name, FetchOptions, Target};
 use w3d_core::ports::{Command, Output};
 use w3d_core::App;
 
-const HUB: &str = "https://muster.wirdrei.cloud";
-const REMOTE: &str = "https://git.muster.ch/muster/muster-bau.git";
+const HUB: &str = "https://cloud.example.com";
+const REMOTE: &str = "https://git.example.com/muster/muster-bau.git";
 
 /// Connected, with a token of the person and this list of ICMs.
 fn connected_with(world: &World, list: &str) {
@@ -265,28 +265,28 @@ fn without_the_list_of_the_cloud_nothing_is_fetched() {
 fn only_a_plain_https_remote_counts() {
     assert!(check_remote(REMOTE).is_ok());
     for bad in [
-        "http://git.muster.ch/muster/muster-bau.git",
-        "ssh://git@git.muster.ch/muster/muster-bau.git",
-        "git@git.muster.ch:muster/muster-bau.git",
+        "http://git.example.com/muster/muster-bau.git",
+        "ssh://git@git.example.com/muster/muster-bau.git",
+        "git@git.example.com:muster/muster-bau.git",
         "file:///tmp/muster-bau.git",
         "ext::sh -c touch% /tmp/x",
         "--upload-pack=touch /tmp/x",
-        "-https://git.muster.ch/x.git",
-        "https://anna:geheim@git.muster.ch/muster/muster-bau.git",
-        "https://git.muster.ch/muster/muster-bau.git?x=1",
+        "-https://git.example.com/x.git",
+        "https://anna:geheim@git.example.com/muster/muster-bau.git",
+        "https://git.example.com/muster/muster-bau.git?x=1",
         "https:///muster-bau.git",
         "",
     ] {
         assert!(check_remote(bad).is_err(), "{bad}");
     }
-    let refused = check_remote("https://anna:geheim@git.muster.ch/x.git").unwrap_err();
+    let refused = check_remote("https://anna:geheim@git.example.com/x.git").unwrap_err();
     assert!(!refused.contains("geheim"), "{refused}");
 }
 
 #[test]
 fn a_remote_from_the_list_that_is_not_https_is_refused_without_git() {
     for remote in [
-        "http://git.muster.ch/muster/muster-bau.git",
+        "http://git.example.com/muster/muster-bau.git",
         "ext::sh -c touch% /tmp/x",
         "--upload-pack=touch /tmp/x",
     ] {
@@ -386,11 +386,11 @@ fn fetch_failing(stderr: &'static str, existing_empty: bool) -> (World, PathBuf,
 #[test]
 fn a_failed_clone_leaves_no_half_folder_behind() {
     let (_world, folder, error) = fetch_failing(
-        "fatal: unable to access 'x': Could not resolve host: git.muster.ch\n",
+        "fatal: unable to access 'x': Could not resolve host: git.example.com\n",
         false,
     );
     assert!(!folder.exists(), "the half clone is gone");
-    assert!(error.contains("git.muster.ch"), "{error}");
+    assert!(error.contains("git.example.com"), "{error}");
     assert!(error.contains("nicht erreichbar"), "{error}");
 
     // A folder that was there and empty stays, empty again.
@@ -402,11 +402,11 @@ fn a_failed_clone_leaves_no_half_folder_behind() {
 #[test]
 fn a_refused_sign_in_at_the_git_host_says_so() {
     for stderr in [
-        "fatal: could not read Username for 'https://git.muster.ch': terminal prompts disabled\n",
-        "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://git.muster.ch/muster/muster-bau.git/'\n",
+        "fatal: could not read Username for 'https://git.example.com': terminal prompts disabled\n",
+        "remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://git.example.com/muster/muster-bau.git/'\n",
     ] {
         let (_world, folder, error) = fetch_failing(stderr, false);
-        assert!(error.contains("Anmeldung bei git.muster.ch"), "{error}");
+        assert!(error.contains("Anmeldung bei git.example.com"), "{error}");
         assert!(!folder.exists());
     }
 }
@@ -414,8 +414,8 @@ fn a_refused_sign_in_at_the_git_host_says_so() {
 #[test]
 fn no_access_to_the_icm_says_so() {
     for stderr in [
-        "remote: Repository not found.\nfatal: repository 'https://git.muster.ch/muster/muster-bau.git/' not found\n",
-        "fatal: unable to access 'https://git.muster.ch/muster/muster-bau.git/': The requested URL returned error: 403\n",
+        "remote: Repository not found.\nfatal: repository 'https://git.example.com/muster/muster-bau.git/' not found\n",
+        "fatal: unable to access 'https://git.example.com/muster/muster-bau.git/': The requested URL returned error: 403\n",
     ] {
         let (_world, folder, error) = fetch_failing(stderr, false);
         assert!(error.contains("keinen Zugang"), "{error}");
@@ -494,7 +494,7 @@ fn the_lines_of_git_reach_the_sink() {
 
 // The ICMs in the git of the connected cloud (`git.<host of the cloud>`).
 
-const OWN: &str = "https://git.muster.wirdrei.cloud/icm_0123456789abcdefghij.git";
+const OWN: &str = "https://git.cloud.example.com/icm_0123456789abcdefghij.git";
 
 /// The app with the program git asks for the token.
 fn app_with_helper(world: &World, runner: FnRunner) -> App {
@@ -529,11 +529,11 @@ fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
         [
             "clone".to_string(),
             "-c".into(),
-            "credential.https://git.muster.wirdrei.cloud.helper=".into(),
+            "credential.https://git.cloud.example.com.helper=".into(),
             "-c".into(),
-            format!("credential.https://git.muster.wirdrei.cloud.helper=!{quoted} cloud git-credential --cloud '{HUB}'"),
+            format!("credential.https://git.cloud.example.com.helper=!{quoted} cloud git-credential --cloud '{HUB}'"),
             "-c".into(),
-            "credential.https://git.muster.wirdrei.cloud.username=w3d".into(),
+            "credential.https://git.cloud.example.com.username=w3d".into(),
             "--".into(),
             OWN.into(),
             folder.display().to_string()
@@ -555,13 +555,13 @@ fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
 #[test]
 fn a_host_that_only_looks_like_the_own_one_gets_no_helper() {
     for remote in [
-        "https://git.muster.wirdrei.cloud.evil.example/x.git",
-        "https://evil-git.muster.wirdrei.cloud/x.git",
-        "https://muster.wirdrei.cloud/x.git",
-        "https://GIT.muster.wirdrei.cloud/x.git",
-        "https://git.muster.wirdrei.cloud:443/x.git",
-        "https://git.muster.wirdrei.cloud:8443/x.git",
-        "https://git.muster.wirdrei.cloud./x.git",
+        "https://git.cloud.example.com.evil.example.com/x.git",
+        "https://evil-git.cloud.example.com/x.git",
+        "https://cloud.example.com/x.git",
+        "https://GIT.cloud.example.com/x.git",
+        "https://git.cloud.example.com:443/x.git",
+        "https://git.cloud.example.com:8443/x.git",
+        "https://git.cloud.example.com./x.git",
     ] {
         let world = World::new();
         connected_with(&world, &list_with(remote));
@@ -639,7 +639,7 @@ fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
     for (stderr, says) in [
         (
             format!("fatal: Authentication failed for '{OWN}/'\n"),
-            "w3d cloud connect https://muster.wirdrei.cloud",
+            "w3d cloud connect https://cloud.example.com",
         ),
         (format!("fatal: repository '{OWN}/' not found\n"), "keinen Zugang"),
         (status(403), "keinen Zugang"),
@@ -651,7 +651,7 @@ fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
         ),
         (status(502), "nicht erreichbar"),
         (
-            format!("{access}Could not resolve host: git.muster.wirdrei.cloud\n"),
+            format!("{access}Could not resolve host: git.cloud.example.com\n"),
             "nicht erreichbar",
         ),
         (
@@ -659,7 +659,7 @@ fn a_failed_clone_from_the_cloud_says_what_to_do_there() {
             "nicht erreichbar",
         ),
         (
-            "/x/w3d: No such file or directory\nfatal: could not read Username for 'https://git.muster.wirdrei.cloud': terminal prompts disabled\n".into(),
+            "/x/w3d: No such file or directory\nfatal: could not read Username for 'https://git.cloud.example.com': terminal prompts disabled\n".into(),
             "neueste Version",
         ),
         (
@@ -685,7 +685,7 @@ fn what_the_helper_says_is_the_sentence_of_the_failed_clone() {
     connected_with(&world, &list_with(OWN));
     let refused = reply(401, r#"{"error":"refused"}"#);
     world.http.post(&format!("{HUB}/api/auth/refresh"), refused);
-    let input = "protocol=https\nhost=git.muster.wirdrei.cloud\n\n";
+    let input = "protocol=https\nhost=git.cloud.example.com\n\n";
     let said = world
         .app()
         .git_credential("get", Some(HUB), &mut input.as_bytes())
@@ -745,14 +745,14 @@ fn me_with(address: &str, name: &str) -> Reply {
 #[test]
 fn a_clone_from_the_cloud_commits_with_the_address_the_cloud_names() {
     let (user, notes) = identity_from(me_with(
-        "prs_01.a-b@git.muster.wirdrei.cloud",
+        "prs_01.a-b@git.cloud.example.com",
         "Anna Müller = Chefin",
     ));
     assert_eq!(
         user,
         [
             "user.name=Anna Müller = Chefin",
-            "user.email=prs_01.a-b@git.muster.wirdrei.cloud"
+            "user.email=prs_01.a-b@git.cloud.example.com"
         ]
     );
     assert_eq!(notes, Vec::<String>::new());
@@ -760,7 +760,7 @@ fn a_clone_from_the_cloud_commits_with_the_address_the_cloud_names() {
 
 #[test]
 fn what_the_config_of_the_clone_says_already_stays() {
-    let address = "anna@git.muster.wirdrei.cloud";
+    let address = "anna@git.cloud.example.com";
     let beside = |settings| identity_beside(me_with(address, "Anna"), settings);
 
     let (user, notes) = beside(&[("user.name", "Eigene Anna")]);
@@ -770,7 +770,7 @@ fn what_the_config_of_the_clone_says_already_stays() {
     // The address of the cloud in capitals is the same one to the cloud.
     let (user, notes) = beside(&[
         ("user.name", "Eigene Anna"),
-        ("user.email", "ANNA@git.muster.wirdrei.cloud"),
+        ("user.email", "ANNA@git.cloud.example.com"),
     ]);
     assert_eq!(user, Vec::<String>::new());
     assert!(notes.is_empty(), "{notes:?}");
@@ -788,7 +788,7 @@ fn what_the_config_of_the_clone_says_already_stays() {
 #[test]
 fn a_name_becomes_one_plain_line_or_the_name_of_the_account() {
     let name = |raw: &str| {
-        let (user, _) = identity_from(me_with("anna@git.muster.wirdrei.cloud", raw));
+        let (user, _) = identity_from(me_with("anna@git.cloud.example.com", raw));
         user[0].clone()
     };
     assert_eq!(
@@ -796,7 +796,7 @@ fn a_name_becomes_one_plain_line_or_the_name_of_the_account() {
         "user.name=Anna [core] Muster"
     );
     assert_eq!(name("\n \t"), "user.name=anna");
-    let without = reply(200, r#"{"commit_address":"anna@git.muster.wirdrei.cloud"}"#);
+    let without = reply(200, r#"{"commit_address":"anna@git.cloud.example.com"}"#);
     assert_eq!(identity_from(without).0[0], "user.name=anna");
 }
 
@@ -805,19 +805,19 @@ fn without_a_proper_address_the_icm_comes_all_the_same_and_a_sentence_says_what_
     let odd = [
         "",
         "anna@example.com",
-        "anna@muster.wirdrei.cloud",
-        "anna@git.muster.wirdrei.cloud.evil.example",
-        "anna@evil-git.muster.wirdrei.cloud",
-        "anna@GIT.muster.wirdrei.cloud",
-        "anna@x@git.muster.wirdrei.cloud",
-        "@git.muster.wirdrei.cloud",
-        "Anna@git.muster.wirdrei.cloud",
-        "-anna@git.muster.wirdrei.cloud",
-        ".anna@git.muster.wirdrei.cloud",
-        "an na@git.muster.wirdrei.cloud",
-        "anna\n@git.muster.wirdrei.cloud",
-        "änna@git.muster.wirdrei.cloud",
-        "anna@git.muster.wirdrei.cloud\n",
+        "anna@cloud.example.com",
+        "anna@git.cloud.example.com.evil.example.com",
+        "anna@evil-git.cloud.example.com",
+        "anna@GIT.cloud.example.com",
+        "anna@x@git.cloud.example.com",
+        "@git.cloud.example.com",
+        "Anna@git.cloud.example.com",
+        "-anna@git.cloud.example.com",
+        ".anna@git.cloud.example.com",
+        "an na@git.cloud.example.com",
+        "anna\n@git.cloud.example.com",
+        "änna@git.cloud.example.com",
+        "anna@git.cloud.example.com\n",
     ];
     let mut answers: Vec<Reply> = odd.iter().map(|a| me_with(a, "Anna")).collect();
     answers.push(reply(200, r#"{"name":"Anna","email":"anna@example.com"}"#));
@@ -841,7 +841,7 @@ fn for_an_icm_elsewhere_the_cloud_is_not_asked_for_an_address() {
     connected_with(&world, &list_with(REMOTE));
     world.http.get(
         &format!("{HUB}/api/me"),
-        me_with("anna@git.muster.wirdrei.cloud", "Anna"),
+        me_with("anna@git.cloud.example.com", "Anna"),
     );
     put_git(&world);
     let runner = cloning_git();
