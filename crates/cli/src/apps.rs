@@ -7,6 +7,9 @@ use w3d_core::apps::Request;
 use w3d_core::real::become_script;
 use w3d_core::App;
 
+/// What the exit code says after a wait.
+const FOLLOWED: &str = "Code 0: live. 1: gescheitert oder vom Hub abgelehnt, der Grund steht dabei. 3: Der Hub antwortet nicht.\n4: Nach zehn Minuten noch unterwegs. Im Hub geht es weiter, w3d app status sagt, wie weit.";
+
 #[derive(Subcommand)]
 pub enum AppCmd {
     /// Eine neue App: ihr Eintrag im Hub und ihr Repository unter ~/apps/<name>.
@@ -21,7 +24,7 @@ pub enum AppCmd {
         json: bool,
     },
     /// Das Repository einer App, die es schon gibt, nach ~/apps/<name> holen.
-    /// Liegt es schon dort, bleibt es, wie es ist: Den neusten Stand holt git pull.
+    /// Liegt es schon dort, bleibt es, wie es ist: Den neusten Stand holt git pull --rebase.
     Fetch {
         /// Der Name aus app list.
         name: String,
@@ -67,6 +70,8 @@ pub enum AppCmd {
     },
     /// Prüft, pusht und veröffentlicht den letzten Commit und wartet, bis er live ist.
     /// Der Befehl gehört in das Repository der App. Ist die Prüfung nicht gut, geht nichts hinaus.
+    /// Ist derselbe Commit schon unterwegs, wartet er auf diese Version.
+    #[command(after_help = FOLLOWED)]
     Publish {
         /// Der Name der App, sonst der aus app.toml.
         name: Option<String>,
@@ -89,7 +94,10 @@ pub enum AppCmd {
         json: bool,
     },
     /// Startet eine frühere Version wieder. Der Code wechselt, die Daten bleiben.
-    #[command(override_usage = "w3d app back [NAME] <VERSION> [--confirm] [--no-wait] [--json]")]
+    #[command(
+        override_usage = "w3d app back [NAME] <VERSION> [--confirm] [--no-wait] [--json]",
+        after_help = FOLLOWED
+    )]
     Back {
         /// Der Name der App, sonst der aus app.toml, dann die Nummer der Version.
         #[arg(required = true, num_args = 1..=2, value_name = "VERSION")]

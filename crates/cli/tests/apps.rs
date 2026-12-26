@@ -28,6 +28,7 @@ if [ -n "$BUN_WAITS" ]; then
   i=0
   while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 fi
+[ -z "$BUN_THEN" ] || eval "$BUN_THEN"
 exit "${BUN_CODE:-0}"
 "#;
 
@@ -325,6 +326,22 @@ fn a_refused_create_shows_the_sentence_of_the_hub_and_leaves_nothing() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(stderr(&out), format!("{sentence}\n"));
     assert!(!world.home().join("apps").exists());
+}
+
+#[test]
+fn create_asks_the_hub_only_when_a_clone_has_a_place_here() {
+    let world = World::new();
+    std::fs::write(world.home().join("apps"), "eine Datei").unwrap();
+    let out = world.app(&world.home(), &["create", "ferien", "--title", "Ferien"]);
+    assert_eq!(out.status.code(), Some(1));
+    let said = stderr(&out);
+    assert!(
+        said.contains(world.home().join("apps").to_str().unwrap()),
+        "{said}"
+    );
+    assert!(said.contains("Angelegt ist nichts."), "{said}");
+
+    assert!(world.stub.calls().is_empty());
 }
 
 #[test]
@@ -627,7 +644,7 @@ fn publish_stops_when_somebody_else_pushed() {
     world.git(&first, &["push", "-q", REPOSITORY, "main"]);
     let (code, said) = stays_here(&world, &clone, &[], 1);
     assert_eq!(code, Some(1));
-    assert!(said.contains("git pull"), "{said}");
+    assert!(said.contains("git pull --rebase"), "{said}");
     assert_eq!(world.pushed(), theirs);
 }
 
@@ -705,7 +722,9 @@ fn a_publish_the_hub_refuses_exits_1_with_its_sentence() {
     let out = world.app(&clone, &["publish"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr(&out).ends_with(&format!("{sentence}\n")),
+        stderr(&out).ends_with(&format!(
+            "{sentence} Der Commit ist gepusht, veröffentlicht ist er nicht.\n"
+        )),
         "{}",
         stderr(&out)
     );
@@ -926,4 +945,134 @@ fn without_a_name_and_outside_a_repository_nothing_is_asked() {
         assert!(stderr(&out).contains("app.toml"), "{}", stderr(&out));
     }
     assert!(world.stub.calls().is_empty());
+}
+
+// ------------------------------------------------- what happens on the way
+
+/// `publish` while the check does `then` in the repository.
+fn publish_while(world: &World, clone: &Path, then: &str) -> (Option<i32>, String) {
+    let before = world.pushed();
+    let out = world
+        .command(clone, &["publish"])
+        .env("BUN_THEN", then)
+        .output()
+        .unwrap();
+    assert_eq!(world.bun_calls().len(), 1, "{}", stderr(&out));
+    assert_eq!(world.pushed(), before);
+    assert!(world.asked("app_publish").is_empty());
+    (out.status.code(), stderr(&out))
+}
+
+#[test]
+fn a_file_that_changes_during_the_check_stops_publish() {
+    let world = World::new();
+    let clone = world.clone();
+    let (code, said) = publish_while(&world, &clone, "echo anders > seite.txt");
+    assert_eq!(code, Some(1));
+    assert!(said.contains("seite.txt"), "{said}");
+}
+
+#[test]
+fn a_commit_during_the_check_stops_publish() {
+    let world = World::new();
+    let clone = world.clone();
+    let commit = "git commit -q --allow-empty -m Dazu >&2";
+    let (code, said) = publish_while(&world, &clone, commit);
+    assert_eq!(code, Some(1));
+    assert!(said.contains("Während der Prüfung"), "{said}");
+}
+
+#[test]
+fn a_hub_that_goes_away_at_the_publish_is_exit_3_and_names_the_way_on() {
+    let world = World::new();
+    let clone = world.clone();
+    world.stub.on("app_publish", &[(502, json!({}))]);
+    let out = world.app(&clone, &["publish"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("schon unterwegs"), "{}", stderr(&out));
+    assert_eq!(world.asked("app_publish").len(), 1);
+}
+
+#[test]
+fn a_detached_head_is_not_published() {
+    let world = World::new();
+    let clone = world.clone();
+    world.git(&clone, &["checkout", "-q", "--detach"]);
+    let (code, said) = stays_here(&world, &clone, &[], 0);
+    assert_eq!(code, Some(1));
+    assert!(said.contains("main"), "{said}");
+}
+
+#[test]
+fn publish_waits_for_the_version_of_this_commit_that_is_on_its_way() {
+    let world = World::new();
+    let clone = world.clone();
+    let commit = world.git(&clone, &["rev-parse", "HEAD"]);
+    let mine = |state: &str| {
+        let mut version = version(3, state);
+        version["commit"] = json!(commit);
+        version
+    };
+    world.stub.on(
+        "app_status",
+        &[
+            (200, status(json!([mine("building"), version(2, "live")]))),
+            (200, status(json!([mine("starting")]))),
+            (200, status(json!([mine("live")]))),
+        ],
+    );
+    let (code, said) = stays_here(&world, &clone, &[], 0);
+    assert_eq!(code, Some(0), "{said}");
+
+    world.stub.on(
+        "app_status",
+        &[(200, status(json!([mine("building"), version(2, "live")])))],
+    );
+    let out = world.app(&clone, &["publish", "--no-wait"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "Version 3 von «ferien» mit diesem Commit ist schon unterwegs.\n"
+    );
+    let out = world.app(&clone, &["publish", "--no-wait", "--json"]);
+    assert_eq!(stdout(&out), "{\"version\":3}\n");
+}
+
+#[test]
+fn publish_begins_anew_when_the_version_of_this_commit_is_over_or_another_is_on_its_way() {
+    let world = World::new();
+    let clone = world.clone();
+    let commit = world.git(&clone, &["rev-parse", "HEAD"]);
+    let mut failed = version(3, "failed");
+    failed["commit"] = json!(commit);
+    world
+        .stub
+        .on("app_publish", &[(200, json!({"data": {"version": 4}}))]);
+    for before in [failed, version(3, "building")] {
+        world
+            .stub
+            .on("app_status", &[(200, status(json!([before])))]);
+        let asked = world.asked("app_publish").len();
+        let out = world.app(&clone, &["publish", "--no-wait"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(world.asked("app_publish").len(), asked + 1);
+    }
+}
+
+#[test]
+fn a_version_a_newer_one_replaced_meanwhile_was_live() {
+    let world = World::new();
+    let clone = world.clone();
+    world
+        .stub
+        .on("app_publish", &[(200, json!({"data": {"version": 1}}))]);
+    let mut first = version(1, "replaced");
+    first["live_at"] = json!("2026-12-26T10:01:00Z");
+    world.stub.on(
+        "app_status",
+        &[(200, status(json!([]))), (200, status(json!([first])))],
+    );
+    let out = world.app(&clone, &["publish"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).contains("war live"), "{}", stdout(&out));
 }

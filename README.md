@@ -272,7 +272,8 @@ w3d app off [<name>]
 - `publish` wants everything committed on `main`. It runs `check` first and stops when that is not good, then
   pushes exactly the commit it checked and publishes it. It says the number of the version at once and
   follows it for at most ten minutes: exit 0 once it is live, 1 with the reason and the end of the output
-  when it failed, 1 when it is still on its way at the end. `--no-wait` ends with the number. `back` follows
+  when it failed, 4 when it is still on its way at the end. `--no-wait` ends with the number. Run again
+  while the same commit is on its way, it makes no second version and waits for that one. `back` follows
   in the same way.
 - When a migration lies between today and the earlier version, the Hub refuses `back` and names it.
   `--confirm` goes back anyway; ask the person first.

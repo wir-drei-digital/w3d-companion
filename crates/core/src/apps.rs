@@ -91,6 +91,13 @@ impl Stop {
             sentence: sentence.into(),
         }
     }
+
+    /// The same end, with a word on how far it came.
+    fn and(mut self, more: &str) -> Stop {
+        self.sentence.push(' ');
+        self.sentence.push_str(more);
+        self
+    }
 }
 
 impl From<HubError> for Stop {
@@ -172,7 +179,7 @@ fn interrupted(signal: i32) -> Stop {
 
 impl App {
     /// The whole command. Exit 0 done, 1 refused or failed, 2 wrong call, 3 the
-    /// Hub not reachable or the access broken.
+    /// Hub not reachable or the access broken, 4 the version is still on its way.
     pub fn app_command(
         &self,
         request: &Request,
@@ -262,6 +269,8 @@ impl App {
                 shown(&self.app_folder(name))
             )));
         }
+        self.ready_for_a_clone()
+            .map_err(|stop| stop.and("Angelegt ist nichts."))?;
         let data = self.hub_tool("app_create", json!({ "name": name, "title": title }))?;
         let created = at(&data, "created")?.as_bool().ok_or(Odd)?;
         let name = app_name(at(&data, "app")?)?;
@@ -294,6 +303,20 @@ impl App {
                 "Das Repository liegt in {folder}. Geh dorthin, lies AGENTS.md und mach einmal: bun install"
             ))
         })
+    }
+
+    /// Whether git is there and `~/apps` takes a folder. Leaves nothing behind.
+    fn ready_for_a_clone(&self) -> Result<(), Stop> {
+        self.git_program()?;
+        let apps = self.env.home().join("apps");
+        let there = apps.is_dir();
+        std::fs::create_dir_all(&apps).map_err(|e| unwritable(&apps, &e))?;
+        let tried = tempfile::Builder::new().prefix(".w3d-").tempdir_in(&apps);
+        let tried = tried.and_then(|folder| folder.close());
+        if !there {
+            let _ = std::fs::remove_dir(&apps);
+        }
+        tried.map_err(|e| unwritable(&apps, &e))
     }
 
     fn app_folder(&self, name: &str) -> PathBuf {
@@ -580,6 +603,18 @@ impl App {
                 "Dieses Repository gehört nicht zur App «{name}». Ihres holst du mit: w3d app fetch {name}"
             )));
         }
+        // A publish that was broken off here goes on in the Hub: once more
+        // would be refused, or make the same version twice.
+        if let Some(version) = on_its_way(&known, &commit)? {
+            let sentence =
+                format!("Version {version} von «{name}» mit diesem Commit ist schon unterwegs.");
+            if !wait {
+                let data = json!({ "version": version });
+                return screen.answer(&data, |_| Ok(sentence));
+            }
+            screen.say(&sentence);
+            return self.app_follow(&name, version, screen);
+        }
 
         let check = self.app_script("check", &[])?;
         screen.say("Zuerst die Prüfung: w3d app check");
@@ -603,20 +638,24 @@ impl App {
         )?;
         if pushed.code != Some(0) {
             return Err(Stop::failed(
-                "git push ist gescheitert, der Grund steht darüber. Veröffentlicht ist nichts. Hat jemand anderes gepusht, hol es zuerst mit: git pull",
+                "git push ist gescheitert, der Grund steht darüber. Veröffentlicht ist nichts. Hat jemand anderes gepusht, hol es zuerst mit: git pull --rebase",
             ));
         }
-        let data = self
+        let (data, version) = self
             .hub_tool("app_publish", json!({ "app": name, "commit": commit }))
-            .map_err(|error| {
-                let mut stop = Stop::from(error);
-                if stop.code == 3 {
-                    stop.sentence
-                        .push_str(" Ob die Version schon unterwegs ist, zeigt: w3d app status");
-                }
-                stop
+            .map_err(Stop::from)
+            .and_then(|data| {
+                let version = number(at(&data, "version")?)?;
+                Ok((data, version))
+            })
+            .map_err(|stop| {
+                let more = if stop.code == 3 {
+                    "Der Commit ist gepusht. Ob die Version schon unterwegs ist, zeigt: w3d app status"
+                } else {
+                    "Der Commit ist gepusht, veröffentlicht ist er nicht."
+                };
+                stop.and(more)
             })?;
-        let version = number(at(&data, "version")?)?;
         let sentence = format!("Version {version} von «{name}» ist unterwegs.");
         if !wait {
             return screen.answer(&data, |_| Ok(sentence));
@@ -628,27 +667,19 @@ impl App {
     /// Looks at a version until it is live or failed. A Hub that is away for a
     /// moment (it restarts) does not end this, the limit does.
     fn app_follow(&self, name: &str, version: u32, screen: &mut Screen) -> Result<(), Stop> {
+        let more =
+            format!("Version {version} ist angenommen. Wie es steht, zeigt: w3d app status {name}");
         let started = Instant::now();
         let mut said = String::new();
-        let mut last: Result<Value, HubError>;
         loop {
-            last = self.hub_tool("app_status", json!({ "app": name, "version": version }));
+            let last = self.hub_tool("app_status", json!({ "app": name, "version": version }));
             match &last {
                 Ok(data) => {
-                    let row = one_version(data, version)?;
-                    let state = plain_of(at(row, "state")?);
-                    let failure = get(row, "failure")?;
-                    // One that went live before is replaced again when it does
-                    // not start; without a failure a newer one took its place.
-                    let ended = match state.as_str() {
-                        "live" => Some(true),
-                        "failed" => Some(false),
-                        "replaced" => Some(!truthy(failure)),
-                        _ => None,
-                    };
-                    match ended {
-                        Some(true) => return screen.answer(data, |data| show_live(data, version)),
-                        Some(false) => {
+                    let now = version_now(data, version).map_err(|e| Stop::from(e).and(&more))?;
+                    match now {
+                        Now::Live => return screen.answer(data, |data| show_live(data, version)),
+                        Now::Failed => {
+                            let row = one_version(data, version)?;
                             if screen.json {
                                 screen.answer(data, |_| Ok(String::new()))?;
                             } else {
@@ -656,42 +687,67 @@ impl App {
                             }
                             return Err(Stop::failed(show_failure(data, row, version)?));
                         }
-                        None if state != said => {
-                            screen.say(&format!(
-                                "Version {version}: {}.",
-                                version_state(at(row, "state")?)
-                            ));
+                        Now::OnItsWay(state) if state != said => {
+                            screen.say(&format!("Version {version}: {state}."));
                             said = state;
                         }
-                        None => {}
+                        Now::OnItsWay(_) => {}
                     }
                 }
                 Err(error) if error.exit_code() == 3 => {}
-                Err(error) => return Err(error.clone().into()),
+                Err(error) => return Err(Stop::from(error.clone()).and(&more)),
             }
             if started.elapsed() + self.follow.every > self.follow.limit {
-                break;
-            }
-            std::thread::sleep(self.follow.every);
-        }
-        match last {
-            Ok(data) => {
+                let data = last.map_err(|error| Stop::from(error).and(&more))?;
                 if screen.json {
                     screen.answer(&data, |_| Ok(String::new()))?;
                 }
-                Err(Stop::failed(format!(
-                    "Version {version} ist noch unterwegs, ich warte nicht länger. Wie es steht, zeigt: w3d app status {name}"
-                )))
+                return Err(Stop {
+                    code: ON_ITS_WAY,
+                    sentence: format!(
+                        "Version {version} ist noch unterwegs, ich warte nicht länger. Wie es steht, zeigt: w3d app status {name}"
+                    ),
+                });
             }
-            Err(error) => Err(Stop {
-                sentence: format!(
-                    "{} Version {version} ist angenommen. Wie es steht, zeigt: w3d app status {name}",
-                    Stop::from(error.clone()).sentence
-                ),
-                ..error.into()
-            }),
+            std::thread::sleep(self.follow.every);
         }
     }
+}
+
+/// The exit code of a wait that ended before the version did.
+const ON_ITS_WAY: u8 = 4;
+
+/// How a version stands, as whoever waits for it sees it.
+enum Now {
+    Live,
+    Failed,
+    OnItsWay(String),
+}
+
+fn version_now(data: &Value, version: u32) -> Result<Now, Odd> {
+    let row = one_version(data, version)?;
+    let state = at(row, "state")?;
+    Ok(match plain_of(state).as_str() {
+        "live" => Now::Live,
+        "failed" => Now::Failed,
+        // One that went live before is replaced again when it does not start;
+        // without a failure a newer one took its place.
+        "replaced" if truthy(get(row, "failure")?) => Now::Failed,
+        "replaced" => Now::Live,
+        _ => Now::OnItsWay(version_state(state)),
+    })
+}
+
+/// The number of the newest version, when it is this commit and neither live nor
+/// over.
+fn on_its_way(status: &Value, commit: &str) -> Result<Option<u32>, Odd> {
+    let Some(newest) = versions(status)?.first() else {
+        return Ok(None);
+    };
+    let version = number(at(newest, "number")?)?;
+    let same = at(newest, "commit")?.as_str() == Some(commit);
+    let goes = matches!(version_now(status, version)?, Now::OnItsWay(_));
+    Ok((same && goes).then_some(version))
 }
 
 fn started_again(version: u32) -> String {
