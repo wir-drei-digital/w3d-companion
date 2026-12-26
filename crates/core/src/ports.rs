@@ -1,5 +1,6 @@
 //! Every effect on the outside world goes through one of these traits, so the
 //! tests run without network, without real CLIs and without the keychain.
+use std::ffi::OsString;
 use std::fmt;
 use std::io::Read;
 use std::path::PathBuf;
@@ -230,9 +231,37 @@ impl Output {
     }
 }
 
+/// A program that speaks to the person itself, in the folder it belongs to:
+/// `bun run check` of an app, `git push`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub dir: PathBuf,
+    /// Variables on top of the environment of `w3d`. Never a secret.
+    pub env: Vec<(String, String)>,
+}
+
+/// How a `Script` ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    /// `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// The signal that came for `w3d` meanwhile and was passed on: whoever
+    /// started the script stops too.
+    pub signal: Option<i32>,
+}
+
 /// Starts a program and waits for it. `Err` means it could not start.
 pub trait Runner: Send + Sync {
     fn run(&self, command: &Command) -> Result<Output, String>;
+
+    /// Runs a script to its end, without a time limit. All it writes goes to
+    /// standard error, as it comes. What would end `w3d` meanwhile (Ctrl-C,
+    /// SIGTERM, a closed terminal) ends the script.
+    fn attend(&self, _script: &Script) -> Result<Ended, String> {
+        Err("Dieses Programm startet keine Skripte.".into())
+    }
 }
 
 /// The store of the system for the sign-in at the cloud (`real::system_secrets`):

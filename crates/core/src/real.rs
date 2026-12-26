@@ -1,8 +1,8 @@
 //! The real implementations of the ports. The tests never use these against
 //! the real home, network, keychain or CLIs of the person.
 use crate::ports::{
-    printable, Browser, Command, Env, Http, HttpRequest, HttpResponse, LineSink, Method, Os,
-    Output, Runner, Secrets,
+    printable, Browser, Command, Ended, Env, Http, HttpRequest, HttpResponse, LineSink, Method, Os,
+    Output, Runner, Script, Secrets,
 };
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -493,10 +493,167 @@ impl Http for UreqHttp {
     }
 }
 
+fn command_of(script: &Script) -> std::process::Command {
+    let mut command = std::process::Command::new(&script.program);
+    command
+        .args(&script.args)
+        .envs(script.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&script.dir);
+    command
+}
+
+/// Makes this process the script: its output, its exit code and every signal
+/// are the script's own from here on. Comes back only when it did not start.
+#[cfg(unix)]
+pub fn become_script(script: &Script) -> Result<u8, String> {
+    use std::os::unix::process::CommandExt;
+    Err(command_of(script).exec().to_string())
+}
+
+/// Without `exec`: runs the script and gives its exit code.
+#[cfg(not(unix))]
+pub fn become_script(script: &Script) -> Result<u8, String> {
+    let status = command_of(script).status().map_err(|e| e.to_string())?;
+    Ok(status
+        .code()
+        .and_then(|c| u8::try_from(c).ok())
+        .unwrap_or(1))
+}
+
+/// Signals for `w3d` that reach the child it waits for.
+#[cfg(unix)]
+mod passing_on {
+    use crate::ports::Ended;
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+    use std::sync::Mutex;
+
+    const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+
+    /// The child to pass a signal on to, 0 for none.
+    static CHILD: AtomicI32 = AtomicI32::new(0);
+    /// The last signal that came, 0 for none.
+    static CAUGHT: AtomicI32 = AtomicI32::new(0);
+    /// One child at a time.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    /// Only what a signal handler may do: atomics and `kill`.
+    extern "C" fn pass_on(signal: libc::c_int) {
+        CAUGHT.store(signal, SeqCst);
+        send(CHILD.load(SeqCst), signal);
+    }
+
+    fn send(child: i32, signal: libc::c_int) {
+        if child > 0 {
+            // SAFETY: a plain system call; the child is not reaped while its
+            // number stands in `CHILD`, so it belongs to nobody else.
+            unsafe { libc::kill(child, signal) };
+        }
+    }
+
+    /// Catches the signals until it is dropped.
+    struct Catching(Vec<(libc::c_int, libc::sigaction)>);
+
+    impl Catching {
+        fn start() -> Catching {
+            let mut before = Vec::new();
+            for signal in SIGNALS {
+                // SAFETY: both structs are whole, and the handler does only
+                // what is allowed in one.
+                unsafe {
+                    let mut old: libc::sigaction = std::mem::zeroed();
+                    // Ignored from outside (`nohup`): it stays ignored.
+                    if libc::sigaction(signal, std::ptr::null(), &mut old) != 0
+                        || old.sa_sigaction == libc::SIG_IGN
+                    {
+                        continue;
+                    }
+                    let mut new: libc::sigaction = std::mem::zeroed();
+                    new.sa_sigaction = pass_on as *const () as libc::sighandler_t;
+                    new.sa_flags = libc::SA_RESTART;
+                    libc::sigemptyset(&mut new.sa_mask);
+                    if libc::sigaction(signal, &new, std::ptr::null_mut()) == 0 {
+                        before.push((signal, old));
+                    }
+                }
+            }
+            Catching(before)
+        }
+    }
+
+    impl Drop for Catching {
+        fn drop(&mut self) {
+            for (signal, old) in &self.0 {
+                // SAFETY: what stood there before.
+                unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+            }
+        }
+    }
+
+    pub fn to_the_end(command: &mut std::process::Command) -> std::io::Result<Ended> {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        CAUGHT.store(0, SeqCst);
+        let _catching = Catching::start();
+        let mut child = command.spawn()?;
+        let id = child.id();
+        CHILD.store(id as i32, SeqCst);
+        // One that came before the child had its number.
+        send(id as i32, CAUGHT.load(SeqCst));
+        wait_unreaped(id);
+        CHILD.store(0, SeqCst);
+        let status = child.wait()?;
+        Ok(Ended {
+            code: status.code(),
+            signal: Some(CAUGHT.load(SeqCst)).filter(|s| *s != 0),
+        })
+    }
+
+    /// Until the child ended, without taking its number away.
+    fn wait_unreaped(id: u32) {
+        loop {
+            // SAFETY: `info` is a whole struct the call fills.
+            let done = unsafe {
+                let mut info: libc::siginfo_t = std::mem::zeroed();
+                libc::waitid(
+                    libc::P_PID,
+                    id as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            };
+            let again = std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+            if done == 0 || !again {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod passing_on {
+    use crate::ports::Ended;
+
+    /// Ctrl-C reaches both here: they share the console.
+    pub fn to_the_end(command: &mut std::process::Command) -> std::io::Result<Ended> {
+        let status = command.status()?;
+        Ok(Ended {
+            code: status.code(),
+            signal: None,
+        })
+    }
+}
+
 /// Starts programs. A secret goes to standard input and never into an argument.
 pub struct ProcessRunner;
 
 impl Runner for ProcessRunner {
+    fn attend(&self, script: &Script) -> Result<Ended, String> {
+        let mut command = command_of(script);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(std::io::stderr()));
+        passing_on::to_the_end(&mut command).map_err(|e| e.to_string())
+    }
+
     fn run(&self, command: &Command) -> Result<Output, String> {
         let mut child = std::process::Command::new(&command.program)
             .args(&command.args)
