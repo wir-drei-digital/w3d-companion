@@ -1,11 +1,12 @@
 //! Frames for what others wrote, as the Hub shows it to a program in a pod.
 //! Foreign text stands inside `<mail-content trusted="false">`,
-//! `<message-content trusted="false">` or `<trigger-content trusted="false">`;
-//! no tag of that name inside may open or close the frame.
+//! `<message-content trusted="false">`, `<trigger-content trusted="false">` or
+//! `<app-content trusted="false">`; no tag of that name inside may open or close the frame.
 
 pub const MAIL: &str = "mail-content";
 pub const MESSAGE: &str = "message-content";
 pub const TRIGGER: &str = "trigger-content";
+pub const APP: &str = "app-content";
 
 /// Text others wrote, framed in `tag`: no tag of this name inside may open or
 /// close the frame, in any spelling (`</Message-Content >`, `< /message-content>`,
@@ -21,7 +22,7 @@ pub fn untrusted(text: &str, tag: &str) -> String {
 /// character as `\uXXXX`, and a tag of any frame in it is defused.
 pub fn plain(text: &str) -> String {
     // Before the escapes: they would hide a tag with a control character in it.
-    let text = defuse(text, &[MAIL, MESSAGE, TRIGGER]);
+    let text = defuse(text, &[MAIL, MESSAGE, TRIGGER, APP]);
     if text.chars().any(hidden) {
         let json = serde_json::to_string(&text).unwrap_or_default();
         // serde escapes C0 only: the rest of the hidden characters by hand.

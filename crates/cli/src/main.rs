@@ -1,5 +1,6 @@
 //! `w3d`: the CLIs of an ICM with version, update and sign-in, from the
 //! command line. All rules live in `w3d_core`; this file only parses and prints.
+mod apps;
 mod tools;
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -22,7 +23,7 @@ use w3d_core::{App, AuthState, Error, InstallState, Secret, ToolStatus};
 #[command(
     name = "w3d",
     version,
-    about = "Die CLIs eines Workspace: Version, Update, Anmeldung. Mail, Kontakte, Nachrichten und Auslöser über den Hub."
+    about = "Die CLIs eines Workspace: Version, Update, Anmeldung. Mail, Kontakte, Nachrichten, Auslöser und Apps über den Hub."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -91,6 +92,11 @@ enum Cmd {
     Trigger {
         #[command(subcommand)]
         command: tools::TriggerCmd,
+    },
+    /// Apps bauen, prüfen und für die Firma veröffentlichen.
+    App {
+        #[command(subcommand)]
+        command: apps::AppCmd,
     },
     /// Wo w3d läuft, für wen, mit welcher Cloud und welchem Workspace.
     Whoami {
@@ -202,6 +208,7 @@ fn run(app: &App, command: Cmd) -> Result<ExitCode, Error> {
         Cmd::Mail { command } => return Ok(hub_command(app, tools::mail(command))),
         Cmd::Message { command } => return Ok(hub_command(app, tools::message(command))),
         Cmd::Trigger { command } => return Ok(hub_command(app, tools::trigger(command))),
+        Cmd::App { command } => return Ok(apps::run(app, command)),
         Cmd::Contacts { json } => {
             return Ok(hub_command(app, (w3d_core::tools::Request::Contacts, json)))
         }

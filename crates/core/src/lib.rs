@@ -1,5 +1,6 @@
 //! The core of `w3d`: manifest, tool status, install, sign-in and cloud. No
 //! output, no window. Every effect on the outside goes through `ports`.
+pub mod apps;
 pub mod auth;
 pub mod cloud;
 pub mod cloud_git;
@@ -80,6 +81,8 @@ pub struct App {
     command_timeout: std::time::Duration,
     login_timeout: std::time::Duration,
     lock_wait: std::time::Duration,
+    /// How often and how long `w3d app publish` and `back` look at the version.
+    follow: apps::Follow,
     /// The cancel switch of the sign-in in the browser running now. Also the
     /// lock that lets only one such sign-in run at a time.
     login_cancel: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
@@ -113,6 +116,7 @@ impl App {
             command_timeout: COMMAND_TIMEOUT,
             login_timeout: LOGIN_TIMEOUT,
             lock_wait: lock::LOCK_WAIT,
+            follow: apps::Follow::default(),
             login_cancel: Default::default(),
             fetch_cancel: Default::default(),
             git_helper: None,
@@ -136,6 +140,13 @@ impl App {
     /// cloud (default `lock::LOCK_WAIT`, 45 s).
     pub fn with_lock_wait(mut self, wait: std::time::Duration) -> App {
         self.lock_wait = wait;
+        self
+    }
+
+    /// How `w3d app publish` and `w3d app back` follow a version on its way
+    /// (default every 2 s, for ten minutes).
+    pub fn with_follow(mut self, follow: apps::Follow) -> App {
+        self.follow = follow;
         self
     }
 

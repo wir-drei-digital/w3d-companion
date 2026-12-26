@@ -509,9 +509,9 @@ impl App {
 // ------------------------------------------------------------ how it shows
 
 /// The data does not fit what it shows.
-struct Odd;
+pub(crate) struct Odd;
 
-type Shown = Result<String, Odd>;
+pub(crate) type Shown = Result<String, Odd>;
 
 const NULL: Value = Value::Null;
 
@@ -527,7 +527,7 @@ fn py_str(value: &Value) -> String {
 }
 
 /// Whether Python takes `value` as true.
-fn truthy(value: &Value) -> bool {
+pub(crate) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -540,7 +540,7 @@ fn truthy(value: &Value) -> bool {
 
 /// `value.get(key)`: `None` of Python when missing; a value that is no
 /// object does not fit.
-fn get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
+pub(crate) fn get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
     match value {
         Value::Object(map) => Ok(map.get(key).unwrap_or(&NULL)),
         _ => Err(Odd),
@@ -548,7 +548,7 @@ fn get<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
 }
 
 /// `value[key]`: missing does not fit.
-fn at<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
+pub(crate) fn at<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Odd> {
     value.as_object().and_then(|m| m.get(key)).ok_or(Odd)
 }
 
@@ -562,7 +562,7 @@ fn list_or_empty<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
 }
 
 /// `value.get(key) or []`.
-fn list_or_falsy<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
+pub(crate) fn list_or_falsy<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], Odd> {
     match get(value, key)? {
         Value::Array(items) => Ok(items),
         other if !truthy(other) => Ok(&[]),
@@ -597,7 +597,7 @@ fn count(value: &Value) -> usize {
     }
 }
 
-fn plain_of(value: &Value) -> String {
+pub(crate) fn plain_of(value: &Value) -> String {
     plain(&py_str(value))
 }
 
@@ -995,7 +995,7 @@ fn show_message(data: &Value) -> Shown {
 }
 
 /// A code of the Hub in words; one `w3d` does not know yet shows as it is.
-fn word(code: &Value, known: &[(&str, &str)]) -> String {
+pub(crate) fn word(code: &Value, known: &[(&str, &str)]) -> String {
     known
         .iter()
         .find(|(name, _)| code.as_str() == Some(name))

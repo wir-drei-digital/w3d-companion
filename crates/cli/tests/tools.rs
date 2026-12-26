@@ -1,195 +1,13 @@
 //! The built `w3d` in a sandbox, against a stand-in Hub that listens on
 //! 127.0.0.1 inside the test, records each call and gives the answer the test
 //! puts down. The key is a made-up one.
+mod common;
+
+use common::{stderr, stdout, Pod, Stub, KEY};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
-
-const KEY: &str = "pod-key-made-up-for-the-test";
-
-#[derive(Debug, Clone)]
-struct Call {
-    path: String,
-    authorization: Option<String>,
-    run: Option<String>,
-    session: Option<String>,
-    body: Value,
-}
-
-#[derive(Clone)]
-struct Stub {
-    port: u16,
-    answer: Arc<Mutex<(u16, String)>>,
-    calls: Arc<Mutex<Vec<Call>>>,
-}
-
-impl Stub {
-    fn start() -> Stub {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let stub = Stub {
-            port: listener.local_addr().unwrap().port(),
-            answer: Arc::new(Mutex::new((200, r#"{"data": {}}"#.into()))),
-            calls: Arc::default(),
-        };
-        let shared = stub.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                shared.serve(stream);
-            }
-        });
-        stub
-    }
-
-    fn serve(&self, stream: TcpStream) {
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut first = String::new();
-        if reader.read_line(&mut first).is_err() {
-            return;
-        }
-        let path = first.split(' ').nth(1).unwrap_or("").to_string();
-        let mut headers = Vec::new();
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                break;
-            }
-            if let Some((name, value)) = line.trim_end().split_once(':') {
-                headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
-            }
-        }
-        let header = |name: &str| {
-            headers
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, v)| v.clone())
-        };
-        let length: usize = header("content-length")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let mut body = vec![0; length];
-        let _ = reader.read_exact(&mut body);
-        self.calls.lock().unwrap().push(Call {
-            path,
-            authorization: header("authorization"),
-            run: header("x-w3d-run"),
-            session: header("x-w3d-session"),
-            body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-        });
-        let (status, answer) = self.answer.lock().unwrap().clone();
-        let location = if (300..400).contains(&status) {
-            "Location: /redirected\r\n"
-        } else {
-            ""
-        };
-        let mut stream = stream;
-        let _ = write!(
-            stream,
-            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-            answer.len()
-        );
-    }
-
-    fn answer(&self, status: u16, body: &str) {
-        *self.answer.lock().unwrap() = (status, body.to_string());
-    }
-
-    fn calls(&self) -> Vec<Call> {
-        self.calls.lock().unwrap().clone()
-    }
-
-    fn last(&self) -> Call {
-        self.calls().last().cloned().expect("a call")
-    }
-}
-
-/// A temporary home, a hub folder with an access file naming `url`.
-struct Pod {
-    dir: tempfile::TempDir,
-}
-
-impl Pod {
-    fn new(url: &str) -> Pod {
-        let dir = tempfile::tempdir().unwrap();
-        let pod = Pod { dir };
-        std::fs::create_dir_all(pod.hub_dir()).unwrap();
-        std::fs::create_dir_all(pod.home()).unwrap();
-        pod.access(url);
-        pod
-    }
-
-    fn with(stub: &Stub) -> Pod {
-        Pod::new(&format!("http://127.0.0.1:{}", stub.port))
-    }
-
-    fn access(&self, url: &str) {
-        std::fs::write(
-            self.hub_dir().join("access.json"),
-            json!({"url": url, "key": KEY}).to_string(),
-        )
-        .unwrap();
-    }
-
-    fn hub_dir(&self) -> PathBuf {
-        self.dir.path().join("hub")
-    }
-
-    fn home(&self) -> PathBuf {
-        self.dir.path().join("home")
-    }
-
-    fn file(&self, name: &str, content: &str) -> PathBuf {
-        let path = self.dir.path().join(name);
-        std::fs::write(&path, content).unwrap();
-        path
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let empty = self.dir.path().join("empty-path");
-        std::fs::create_dir_all(&empty).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_w3d"));
-        command
-            .args(args)
-            .env_clear()
-            .env("HOME", self.home())
-            .env("XDG_CONFIG_HOME", self.home().join(".config"))
-            .env("PATH", &empty)
-            .env("HUB_DIR", self.hub_dir())
-            .current_dir(self.dir.path())
-            .stdin(Stdio::null());
-        command
-    }
-
-    fn w3d(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
-    }
-
-    /// Every file under the home, to prove a command wrote nothing.
-    fn home_files(&self) -> Vec<PathBuf> {
-        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    walk(&path, out);
-                }
-                out.push(path);
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.home(), &mut out);
-        out
-    }
-}
-
-fn stdout(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::process::Stdio;
 
 #[test]
 fn mail_list_shows_the_mails_framed() {
@@ -879,7 +697,7 @@ fn on_a_device_body_file_dash_is_refused_without_waiting_for_input() {
         .unwrap();
     assert_eq!(
         err,
-        "Mail, Nachrichten und Auslöser gehen vom Laptop noch nicht über w3d.\n"
+        "Mail, Nachrichten, Auslöser und Apps gehen vom Laptop noch nicht über w3d.\n"
     );
 }
 
@@ -1083,6 +901,8 @@ fn on_a_device_trigger_is_refused_like_mail_and_message() {
     for args in [
         &["trigger", "list"][..],
         &["trigger", "end", "trg_1", "--json"][..],
+        &["app", "list"][..],
+        &["app", "create", "ferien", "--title", "Ferien"][..],
         &["mail", "list"][..],
         &["message", "list"][..],
     ] {
@@ -1091,7 +911,7 @@ fn on_a_device_trigger_is_refused_like_mail_and_message() {
         assert_eq!(stdout(&out), "", "{args:?}");
         assert_eq!(
             stderr(&out),
-            "Mail, Nachrichten und Auslöser gehen vom Laptop noch nicht über w3d.\n",
+            "Mail, Nachrichten, Auslöser und Apps gehen vom Laptop noch nicht über w3d.\n",
             "{args:?}"
         );
     }
