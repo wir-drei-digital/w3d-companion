@@ -924,6 +924,10 @@ fn show_status(data: &Value, with_output: bool) -> Shown {
     if truthy(reason) {
         lines.push(format!("Grund: {}", plain_of(reason)));
     }
+    let note = get(app, "note")?;
+    if truthy(note) {
+        lines.push(format!("Hinweis: {}", plain_of(note)));
+    }
     if let Some(public) = is_public(app)? {
         lines.push(if public {
             "Zugang: öffentlich, offen sind nur die Seiten in src/lib/open.ts".into()

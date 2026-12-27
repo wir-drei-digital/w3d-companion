@@ -970,6 +970,54 @@ fn list_and_status_say_who_gets_in() {
 }
 
 #[test]
+fn status_shows_the_note_of_the_hub_on_one_line() {
+    let world = World::new();
+    let with = |note: Option<&str>| {
+        let mut app = app();
+        if let Some(note) = note {
+            app["note"] = json!(note);
+        }
+        (200, status_of(app, json!([])))
+    };
+    world.stub.on(
+        "app_status",
+        &[
+            with(Some("Diese App hat keine Datenbank.")),
+            with(Some("Eins\n\u{1b}[2JZwei")),
+            with(None),
+            with(Some("")),
+        ],
+    );
+    let shown = || {
+        let out = world.app(&world.home(), &["status", "ferien"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        stdout(&out)
+    };
+    let head = format!("ferien | noch nie live | {ADDRESS}\n");
+    let text = shown();
+    assert!(
+        text.starts_with(&format!(
+            "{head}Hinweis: Diese App hat keine Datenbank.\nKennung: {ID}\n"
+        )),
+        "{text}"
+    );
+    let text = shown();
+    assert!(
+        text.starts_with(&format!(
+            "{head}Hinweis: \"Eins\\n\\u001b[2JZwei\"\nKennung: {ID}\n"
+        )),
+        "{text}"
+    );
+    for _ in ["missing", "empty"] {
+        let text = shown();
+        assert!(
+            text.starts_with(&format!("{head}Kennung: {ID}\n")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn logs_stand_framed_line_by_line() {
     let world = World::new();
     world.stub.on(
