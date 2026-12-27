@@ -72,6 +72,7 @@ Needs Rust 1.92 and Node 25. Nothing else is installed on the machine.
 cargo build -p w3d-cli            # the program: target/debug/w3d
 cd app && npm ci
 npm run tauri build -- --debug    # the app: target/debug/bundle/macos/w3d-companion.app
+                                  # on Windows its installer: target/debug/bundle/nsis/
 ```
 
 The app carries `w3d` (as `w3d-cli` inside the bundle; `npm run sidecar` builds it before each
