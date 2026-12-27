@@ -410,14 +410,14 @@ mod tests {
     use super::*;
 
     #[cfg(not(windows))]
-    fn open_folder(folder: &Path) -> std::fs::File {
+    fn open_folder(folder: &std::path::Path) -> std::fs::File {
         std::fs::File::open(folder).unwrap()
     }
 
     /// Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS, here with
     /// FILE_WRITE_ATTRIBUTES alone.
     #[cfg(windows)]
-    fn open_folder(folder: &Path) -> std::fs::File {
+    fn open_folder(folder: &std::path::Path) -> std::fs::File {
         use std::os::windows::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
             .access_mode(0x100)
