@@ -658,6 +658,24 @@ mod passing_on {
     }
 }
 
+/// Started from the window, a program of the terminal would open a black console
+/// window on Windows. From a terminal it keeps that one, so git may ask there.
+#[cfg(windows)]
+fn quiet(mut command: std::process::Command) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::{Console::GetConsoleWindow, Threading::CREATE_NO_WINDOW};
+    // SAFETY: a plain system call without arguments.
+    if unsafe { GetConsoleWindow() }.is_null() {
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+#[cfg(not(windows))]
+fn quiet(command: std::process::Command) -> std::process::Command {
+    command
+}
+
 /// Starts programs. A secret goes to standard input and never into an argument.
 pub struct ProcessRunner;
 
@@ -671,7 +689,7 @@ impl Runner for ProcessRunner {
     }
 
     fn run(&self, command: &Command) -> Result<Output, String> {
-        let mut child = std::process::Command::new(&command.program)
+        let mut child = quiet(std::process::Command::new(&command.program))
             .args(&command.args)
             .envs(command.env.iter().map(|(k, v)| (k, v)))
             .stdin(if command.stdin.is_some() {
