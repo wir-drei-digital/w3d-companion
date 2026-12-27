@@ -55,7 +55,7 @@ public static class Win {
         seen.Clear();
         Look(false);
         on = true;
-        thread = new Thread(() => { while (on) { Look(true); Thread.Sleep(5); } });
+        thread = new Thread(() => { while (on) { Look(true); Thread.Sleep(5); } }) { IsBackground = true };
         thread.Start();
     }
 
@@ -187,11 +187,10 @@ Wait-Text $window 'Outlook'
 Picture $window.MainWindowHandle '3-workspace'
 [Win]::Watch()
 Press $window 'Outlook' 'Installieren'
-Wait-Text $window 'nicht angemeldet' 120
+Wait-Text $window '.icm\bin\m365.exe' 120
 $consoles = [Win]::Stop()
 Picture $window.MainWindowHandle '4-installed'
 Check (Test-Path (Join-Path $HOME '.icm\bin\m365.exe')) 'the window installed a tool'
-Check ($consoles.Count -eq 0) "no black console window flashed up ($($consoles -join ', '))"
 $said = Ask $placed @('status')
 Check ($said.Code -eq 0) 'the command sees the same'
 [void]$window.CloseMainWindow()
@@ -202,3 +201,6 @@ $done = Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Pa
 foreach ($i in 1..30) { if (-not (Test-Path $app)) { break }; Start-Sleep 1 }
 Check (-not (Test-Path $app) -and -not (Test-Path $command)) 'the uninstaller took both programs away'
 Write-Host "left behind: folder $(Test-Path $folder), .icm\bin\w3d.exe $(Test-Path $placed)"
+
+# --- what the person must not see --------------------------------------------
+Check ($consoles.Count -eq 0) "no console window opened while the tool was installed: $($consoles.Count) $($consoles -join ', ')"
