@@ -899,6 +899,77 @@ fn off_says_that_the_data_stays() {
 }
 
 #[test]
+fn access_says_the_address_and_what_is_open() {
+    let world = World::new();
+    let with = |access: &str| {
+        let mut app = app();
+        app["access"] = json!(access);
+        (200, json!({"data": {"app": app}}))
+    };
+    world
+        .stub
+        .on("app_access", &[with("public"), with("private")]);
+    let out = world.app(&world.home(), &["access", "ferien", "public"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("Die App «ferien» ist öffentlich: {ADDRESS}\nOhne Anmeldung offen sind nur die Seiten, die in src/lib/open.ts stehen.\n")
+    );
+    // The name from the app.toml of the repository.
+    let out = world.app(&world.clone(), &["access", "private"]);
+    assert_eq!(
+        stdout(&out),
+        format!("Die App «ferien» ist privat: {ADDRESS}\nNur wer Zugang hat, kann sie öffnen.\n")
+    );
+    assert_eq!(
+        world.asked("app_access"),
+        [
+            json!({"app": "ferien", "access": "public"}),
+            json!({"app": "ferien", "access": "private"})
+        ]
+    );
+    for args in [
+        &["access"][..],
+        &["access", "ferien"][..],
+        &["access", "public", "ferien"][..],
+        &["access", "a", "b", "public"][..],
+    ] {
+        let out = world.app(&world.home(), args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(world.asked("app_access").len(), 2);
+}
+
+#[test]
+fn list_and_status_say_who_gets_in() {
+    let world = World::new();
+    let mut open = app();
+    open["access"] = json!("public");
+    world.stub.on(
+        "app_list",
+        &[(200, json!({"data": {"apps": [open.clone()]}}))],
+    );
+    let out = world.app(&world.home(), &["list"]);
+    assert!(
+        stdout(&out).starts_with(&format!(
+            "ferien | noch nie live | öffentlich | {ADDRESS}\n"
+        )),
+        "{}",
+        stdout(&out)
+    );
+    let mut answer = status(json!([]));
+    answer["data"]["app"] = open;
+    world.stub.on("app_status", &[(200, answer)]);
+    let out = world.app(&world.home(), &["status", "ferien"]);
+    assert!(
+        stdout(&out)
+            .contains("\nZugang: öffentlich, offen sind nur die Seiten in src/lib/open.ts\n"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
 fn logs_stand_framed_line_by_line() {
     let world = World::new();
     world.stub.on(
@@ -936,6 +1007,7 @@ fn without_a_name_and_outside_a_repository_nothing_is_asked() {
     for args in [
         &["status"][..],
         &["off"][..],
+        &["access", "public"][..],
         &["logs"][..],
         &["back", "1"][..],
         &["publish"][..],

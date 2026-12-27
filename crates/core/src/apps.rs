@@ -61,6 +61,11 @@ pub enum Request {
     Off {
         name: Option<String>,
     },
+    Access {
+        name: Option<String>,
+        /// `public` or `private`.
+        access: String,
+    },
     Logs {
         name: Option<String>,
         since: Option<String>,
@@ -238,6 +243,11 @@ impl App {
                         "Die App «{name}» ist ausgeschaltet. Ihre Daten bleiben."
                     ))
                 })
+            }
+            Request::Access { name, access } => {
+                let name = self.app_named(name)?;
+                let data = self.hub_tool("app_access", json!({ "app": name, "access": access }))?;
+                screen.answer(&data, show_access)
             }
             Request::Logs {
                 name,
@@ -848,6 +858,24 @@ fn app_state(app: &Value) -> Result<String, Odd> {
     ))
 }
 
+/// Nothing from a Hub that does not know the setting yet.
+fn is_public(app: &Value) -> Result<Option<bool>, Odd> {
+    Ok(get(app, "access")?
+        .as_str()
+        .map(|access| access == "public"))
+}
+
+fn show_access(data: &Value) -> Shown {
+    let app = at(data, "app")?;
+    let name = plain_of(at(app, "name")?);
+    let address = plain_of(at(app, "address")?);
+    Ok(if is_public(app)?.ok_or(Odd)? {
+        format!("Die App «{name}» ist öffentlich: {address}\nOhne Anmeldung offen sind nur die Seiten, die in src/lib/open.ts stehen.")
+    } else {
+        format!("Die App «{name}» ist privat: {address}\nNur wer Zugang hat, kann sie öffnen.")
+    })
+}
+
 /// Free text an agent wrote, one line for each label. Nothing without any.
 fn written(lines: &[(String, &Value)]) -> Option<String> {
     let lines: Vec<String> = lines
@@ -867,6 +895,9 @@ fn show_list(data: &Value) -> Shown {
     for app in apps {
         let name = plain_of(at(app, "name")?);
         let mut parts = vec![name.clone(), app_state(app)?];
+        if is_public(app)? == Some(true) {
+            parts.push("öffentlich".into());
+        }
         let live = get(app, "live")?;
         if truthy(live) {
             parts.push(format!("live ist Version {}", number(at(live, "number")?)?));
@@ -892,6 +923,13 @@ fn show_status(data: &Value, with_output: bool) -> Shown {
     let reason = get(app, "reason")?;
     if truthy(reason) {
         lines.push(format!("Grund: {}", plain_of(reason)));
+    }
+    if let Some(public) = is_public(app)? {
+        lines.push(if public {
+            "Zugang: öffentlich, offen sind nur die Seiten in src/lib/open.ts".into()
+        } else {
+            "Zugang: privat".into()
+        });
     }
     lines.push(format!("Kennung: {}", plain_of(at(app, "id")?)));
     lines.push(format!("Repository: {}", plain_of(at(app, "repository")?)));

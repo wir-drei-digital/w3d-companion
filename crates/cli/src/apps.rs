@@ -61,8 +61,8 @@ pub enum AppCmd {
     },
     /// Öffnet die Seiten im Browser der Sandbox und legt Bilder nach .look/.
     #[command(
-        override_usage = "w3d app look [SEITE …] [--as bert] [--empty] [--fill FELD=WERT …] [--built]",
-        after_help = "Ohne Seite nimmt es alle.\n  --as bert          als jemand, der die App nur benutzt\n  --empty            ohne Daten, wie am ersten Tag\n  --fill FELD=WERT   füllt das Formular einer Seite aus und schickt es ab\n  --built            die fertig gebaute App, wie sie live geht"
+        override_usage = "w3d app look [SEITE …] [--as bert|niemand] [--empty] [--fill FELD=WERT …] [--built]",
+        after_help = "Ohne Seite nimmt es alle.\n  --as bert          als jemand, der die App nur benutzt\n  --as niemand       ohne Anmeldung, wie bei einer öffentlichen App\n  --empty            ohne Daten, wie am ersten Tag\n  --fill FELD=WERT   füllt das Formular einer Seite aus und schickt es ab\n  --built            die fertig gebaute App, wie sie live geht"
     )]
     Look {
         #[command(flatten)]
@@ -116,6 +116,18 @@ pub enum AppCmd {
     Off {
         /// Der Name der App, sonst der aus app.toml.
         name: Option<String>,
+        /// Die Antwort des Hubs als JSON, eine Zeile.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Macht eine App öffentlich oder wieder privat. Das gilt sofort, ohne neue Version.
+    /// Öffentlich heisst: Alle im Internet öffnen ohne Anmeldung die Seiten, die in src/lib/open.ts
+    /// stehen. Jede andere Seite fragt weiter nach der Anmeldung. Frag zuerst die Person.
+    #[command(override_usage = "w3d app access [NAME] <public|private> [--json]")]
+    Access {
+        /// Der Name der App, sonst der aus app.toml, dann public oder private.
+        #[arg(required = true, num_args = 1..=2, value_name = "ZUGANG")]
+        target: Vec<String>,
         /// Die Antwort des Hubs als JSON, eine Zeile.
         #[arg(long)]
         json: bool,
@@ -194,6 +206,20 @@ pub fn run(app: &App, command: AppCmd) -> ExitCode {
             )
         }
         AppCmd::Off { name, json } => (Request::Off { name }, json),
+        AppCmd::Access { mut target, json } => {
+            let access = target.pop().unwrap_or_default();
+            if !["public", "private"].contains(&access.as_str()) {
+                eprintln!("Sag am Schluss public oder private, etwa: w3d app access public");
+                return ExitCode::from(2);
+            }
+            (
+                Request::Access {
+                    name: target.pop(),
+                    access,
+                },
+                json,
+            )
+        }
         AppCmd::Logs {
             name,
             since,

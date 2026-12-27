@@ -98,7 +98,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
 | `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
 | `w3d trigger list\|create\|pause\|resume\|end` | triggers that start the agent of the sandbox at set times, on a mail or on a message (see [Triggers](#triggers)) |
-| `w3d app create\|fetch\|list\|dev\|migration\|check\|look\|publish\|status\|back\|off\|logs` | small web apps the agent builds in its sandbox and publishes for the company (see [Apps](#apps)) |
+| `w3d app create\|fetch\|list\|dev\|migration\|check\|look\|publish\|status\|back\|off\|access\|logs` | small web apps the agent builds in its sandbox and publishes for the company (see [Apps](#apps)) |
 | `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which workspace |
 | `w3d version` | the version, the same line as `w3d --version`; touches nothing |
 
@@ -253,12 +253,13 @@ cd ~/apps/holidays && bun install
 w3d app dev                                # these four run `bun run <the same>` in the repository
 w3d app migration "Telefonnummer"
 w3d app check
-w3d app look / --as bert --built
+w3d app look / --as bert --built           # --as niemand: without a sign-in
 w3d app publish                            # check, push, publish, wait until it is live
 w3d app status [<name>] [--version <n>]    # with --version also the output of its build
 w3d app back [<name>] <n> [--confirm]      # an earlier version again, the data stays
 w3d app logs [<name>] [--since 1h] [--errors]
 w3d app off [<name>]
+w3d app access [<name>] public             # everybody on the internet, without a sign-in; back: private
 ```
 
 - Inside the repository the name is optional: it comes from the `app.toml` found from the current folder
@@ -277,6 +278,9 @@ w3d app off [<name>]
   in the same way.
 - When a migration lies between today and the earlier version, the Hub refuses `back` and names it.
   `--confirm` goes back anyway; ask the person first.
+- `access public` counts at once, without a new version. It opens only the routes the app names in
+  `src/lib/open.ts`, every other one still asks for the sign-in. Ask the person first. `list` and `status`
+  say it.
 - With `--json` standard output holds the answer of the Hub alone, one line, also when a version failed.
   What is said on the way goes to standard error.
 - Titles, messages of commits, output and logs stand inside `<app-content trusted="false">`: the code of an
