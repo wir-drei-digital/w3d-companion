@@ -13,11 +13,15 @@ pub struct RealEnv;
 
 impl Env for RealEnv {
     fn home(&self) -> PathBuf {
-        dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+        windows_folder("USERPROFILE")
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 
     fn config_dir(&self) -> PathBuf {
-        dirs::config_dir().unwrap_or_else(|| self.home().join(".config"))
+        windows_folder("APPDATA")
+            .or_else(dirs::config_dir)
+            .unwrap_or_else(|| self.home().join(".config"))
     }
 
     fn os(&self) -> Os {
@@ -142,6 +146,18 @@ impl Env for RealEnv {
     }
 }
 
+/// The folder a variable names on Windows, where `dirs` asks the system and
+/// passes over the environment. So `HOME` on Unix and `USERPROFILE` here give
+/// `w3d` another home, as they do for git. `None` everywhere else.
+fn windows_folder(variable: &str) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+}
+
 /// The value of the user `Path` in the registry, without the registry: how it
 /// is decoded and encoded, which type goes back and what a failed read means.
 /// Kept apart from `windows_path` so the rules are tested on every system.
@@ -224,7 +240,7 @@ pub mod user_path_value {
 }
 
 /// The `Path` of the user in `HKCU\Environment`, read and written raw with the
-/// rules of `user_path_value`. Not compiled on the Mac where this was written.
+/// rules of `user_path_value`.
 #[cfg(windows)]
 mod windows_path {
     use super::user_path_value::{encode, interpret, kind_to_write, Kind};

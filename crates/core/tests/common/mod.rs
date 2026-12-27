@@ -309,8 +309,22 @@ impl RecordingRunner {
 impl Runner for RecordingRunner {
     fn run(&self, command: &Command) -> Result<Output, String> {
         self.commands.lock().unwrap().push(command.clone());
-        ProcessRunner.run(command)
+        run_stand_in(command)
     }
+}
+
+/// Runs `fakecli`. It is a shell script, which Windows does not start by
+/// itself: there the `sh` that git brings along runs it.
+pub fn run_stand_in(command: &Command) -> Result<Output, String> {
+    if !cfg!(windows) {
+        return ProcessRunner.run(command);
+    }
+    let mut by_sh = command.clone();
+    by_sh.program = "sh".into();
+    by_sh
+        .args
+        .insert(0, command.program.to_string_lossy().into_owned());
+    ProcessRunner.run(&by_sh)
 }
 
 /// Records each command and starts nothing; every command gets `answer`.

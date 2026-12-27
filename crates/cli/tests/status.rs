@@ -28,6 +28,9 @@ pub fn w3d(home: &Path, args: &[&str]) -> Output {
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("USERPROFILE", home)
+        .env("APPDATA", home.join(".config"))
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("PATH", &empty)
         .output()
         .unwrap()
@@ -105,7 +108,7 @@ fn the_old_name_icm_use_does_the_same() {
         let folder = home.path().join(name).join("muster-bau");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("icm.toml"), MANIFEST).unwrap();
-        let path = std::fs::canonicalize(&folder).unwrap();
+        let path = w3d_core::real_path(&folder).unwrap();
         let path = path.to_str().unwrap();
         let (code, stdout, stderr) = said(home.path(), &[name, "use", folder.to_str().unwrap()]);
         assert_eq!((code, stderr.as_str()), (Some(0), ""), "{name}");
@@ -133,7 +136,7 @@ fn said(home: &Path, args: &[&str]) -> (Option<i32>, String, String) {
 fn chosen_without_manifest(home: &Path) -> String {
     let icm = home.join("muster-bau");
     std::fs::create_dir_all(&icm).unwrap();
-    let path = std::fs::canonicalize(&icm).unwrap().display().to_string();
+    let path = w3d_core::real_path(&icm).unwrap().display().to_string();
     let (code, stdout, stderr) = said(home, &["workspace", "use", icm.to_str().unwrap()]);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
     assert_eq!(
@@ -314,6 +317,9 @@ fn w3d_with_stdin(home: &Path, args: &[&str], input: &str) -> Output {
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("USERPROFILE", home)
+        .env("APPDATA", home.join(".config"))
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("PATH", &empty)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -491,6 +497,9 @@ fn with_a_useless_cert_file(home: &Path, args: &[&str]) -> (Option<i32>, String)
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("USERPROFILE", home)
+        .env("APPDATA", home.join(".config"))
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("SSL_CERT_FILE", home.join("not-there.pem"))
         .output()
         .unwrap();

@@ -32,21 +32,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64, os: windows-latest }
+          - { name: windows-x64, os: windows-latest, temp: "D:\\a\\tests" }
+          # That what Windows needs changes nothing for the others.
+          - { name: macos-arm64, os: macos-latest }
+          - { name: linux-x64, os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      # The folder Windows names by itself is a short one (RUNNER~1), which the
+      # tests that compare paths do not expect. Only Windows reads these.
+      TEMP: ${{ matrix.temp }}
+      TMP: ${{ matrix.temp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Folder for the tests
+        if: runner.os == 'Windows'
+        run: New-Item -ItemType Directory -Force $env:TEMP | Out-Null
       - name: Rust
         run: |
           rustup toolchain install $env:RUST_VERSION --profile minimal
           rustup default $env:RUST_VERSION
       - name: The core and the command
+        timeout-minutes: 15
         run: cargo test --locked --no-fail-fast -p w3d-core -p w3d-cli
       - name: The Rust side of the window
-        if: ${{ !cancelled() }}
+        # On Linux it would need the packages of WebKitGTK.
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        timeout-minutes: 20
         run: cargo test --locked --no-fail-fast -p w3d-app
 
   installer:

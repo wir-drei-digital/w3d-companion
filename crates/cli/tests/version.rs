@@ -13,6 +13,9 @@ fn w3d(home: &Path, extra: &[(&str, &Path)], args: &[&str]) -> Output {
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("USERPROFILE", home)
+        .env("APPDATA", home.join(".config"))
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("PATH", &empty);
     for (name, value) in extra {
         command.env(name, value);

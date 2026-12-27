@@ -35,6 +35,20 @@ pub use manifest::Hint;
 pub use ports::Secret;
 pub use status::{AuthState, InstallState, ToolStatus};
 
+/// The path without links. Windows puts `\\?\` in front of it, which nobody
+/// can read and in which `cmd` does not start: on a drive it goes away again,
+/// unless the path is too long for the plain form.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    let plain = real
+        .to_str()
+        .filter(|_| cfg!(windows))
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|text| text.as_bytes().get(1) == Some(&b':') && text.len() < 260)
+        .map(PathBuf::from);
+    Ok(plain.unwrap_or(real))
+}
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum Error {
     #[error("Es ist kein Workspace gewählt. Wähle einen mit: w3d workspace use <ordner>")]
@@ -212,7 +226,7 @@ impl App {
 
     /// Remembers the ICM in `folder` and makes it the current one.
     pub fn use_icm(&self, folder: &Path) -> Result<IcmInfo, Error> {
-        let folder = std::fs::canonicalize(folder).map_err(|e| {
+        let folder = real_path(folder).map_err(|e| {
             Error::failed(format!(
                 "Den Ordner {} gibt es nicht: {e}",
                 folder.display()

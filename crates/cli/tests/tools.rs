@@ -54,7 +54,7 @@ fn message_send_with_a_file_sends_its_whole_path() {
         stdout(&out),
         "Nachricht msg_9 an sbx_b geschickt. Sie liegt dort im Eingang.\n<message-content trusted=\"false\">\nAn: Belege\n</message-content>\n"
     );
-    let here = std::fs::canonicalize(pod.dir.path()).unwrap();
+    let here = w3d_core::real_path(pod.dir.path()).unwrap();
     let body = stub.last().body;
     assert_eq!(body["to"], json!("sbx_b"));
     assert_eq!(body["text"], json!("Kannst du das ansehen?"));
@@ -220,7 +220,9 @@ fn a_wrong_call_exits_2_with_the_usage_of_the_command() {
     let out = pod.w3d(&["mail", "read"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("Usage: w3d mail read"),
+        stderr(&out)
+            .replace("w3d.exe", "w3d")
+            .contains("Usage: w3d mail read"),
         "{}",
         stderr(&out)
     );
@@ -420,7 +422,7 @@ fn each_command_sends_its_tool_and_its_arguments() {
     let text = pod.file("text.txt", "Kannst du das ansehen?");
     let text = text.to_str().unwrap();
     pod.file("a.txt", "a");
-    let here = std::fs::canonicalize(pod.dir.path()).unwrap();
+    let here = w3d_core::real_path(pod.dir.path()).unwrap();
     let a = here.join("a.txt");
     let a = a.to_str().unwrap();
     let tool = |name: &str| format!("/pod/v1/tools/{name}");

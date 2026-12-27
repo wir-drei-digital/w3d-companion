@@ -209,7 +209,7 @@ impl w3d_core::ports::Runner for EchoingRunner {
     fn run(&self, command: &w3d_core::ports::Command) -> Result<w3d_core::ports::Output, String> {
         match &command.stdin {
             Some(key) => Err(format!("broken pipe while sending {}", key.expose())),
-            None => w3d_core::real::ProcessRunner.run(command),
+            None => common::run_stand_in(command),
         }
     }
 }

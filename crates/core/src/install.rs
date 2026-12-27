@@ -409,6 +409,23 @@ pub fn report_hints(report: &Report) -> Vec<Hint> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
+    fn open_folder(folder: &Path) -> std::fs::File {
+        std::fs::File::open(folder).unwrap()
+    }
+
+    /// Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS, here with
+    /// FILE_WRITE_ATTRIBUTES alone.
+    #[cfg(windows)]
+    fn open_folder(folder: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .access_mode(0x100)
+            .custom_flags(0x0200_0000)
+            .open(folder)
+            .unwrap()
+    }
+
     #[test]
     fn only_staging_folders_older_than_the_limit_are_cleared() {
         let dir = tempfile::tempdir().unwrap();
@@ -421,10 +438,7 @@ mod tests {
         let two_hours_ago =
             std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
         for folder in [&stale, &other] {
-            std::fs::File::open(folder)
-                .unwrap()
-                .set_modified(two_hours_ago)
-                .unwrap();
+            open_folder(folder).set_modified(two_hours_ago).unwrap();
         }
         clear_stale_staging(dir.path(), STALE_STAGING_AGE);
         assert!(fresh.exists(), "the folder of a parallel install stays");

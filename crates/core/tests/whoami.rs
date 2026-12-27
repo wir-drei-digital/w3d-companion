@@ -478,7 +478,7 @@ fn on_a_device_the_icm_is_the_chosen_one_with_its_tools() {
     let icm = who.icm.as_ref().unwrap();
     assert_eq!(icm.name, "Muster Bau");
     assert_eq!(icm.version.as_deref(), Some("1.2.0"));
-    assert_eq!(icm.path, std::fs::canonicalize(&folder).unwrap());
+    assert_eq!(icm.path, w3d_core::real_path(&folder).unwrap());
     let text = whoami::text(&who);
     assert!(text.contains("Workspace: Muster Bau 1.2.0 ("), "{text}");
     // icm-pim comes with the ICM and needs no sign-in: ready. bexio and

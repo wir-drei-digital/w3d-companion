@@ -168,7 +168,7 @@ fn fetch_runs_git_clone_without_a_shell_with_the_remote_after_double_dash() {
 
     // The folder is now the ICM of the app, as if the person had chosen it.
     let (current, _) = app.current().unwrap();
-    assert_eq!(current.path, std::fs::canonicalize(&folder).unwrap());
+    assert_eq!(current.path, w3d_core::real_path(&folder).unwrap());
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn inside_a_folder_the_icm_gets_a_folder_named_after_it() {
         .unwrap();
     assert_eq!(
         icm.path,
-        std::fs::canonicalize(place.join("muster-bau")).unwrap()
+        w3d_core::real_path(&place.join("muster-bau")).unwrap()
     );
     assert_eq!(
         std::fs::read_to_string(place.join("notiz.txt")).unwrap(),
@@ -473,7 +473,7 @@ fn a_clone_without_an_icm_toml_is_fetched_and_chosen() {
     // The name of the folder, not the one in the list of the cloud.
     assert_eq!(info.name, "muster-bau");
     assert_eq!(info.manifest, None);
-    assert_eq!(info.path, std::fs::canonicalize(&folder).unwrap());
+    assert_eq!(info.path, w3d_core::real_path(&folder).unwrap());
     let status = app.status().unwrap();
     assert_eq!(status.icm, info);
     assert_eq!(status.hints[0].code, "no_manifest");
