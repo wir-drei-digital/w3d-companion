@@ -283,7 +283,7 @@ fn a_sandbox_by_var_wb_without_an_access_file_is_exit_3_not_the_device() {
         .push(PathBuf::from("/var/wb"));
     let error = world.app().hub_tool("contacts", json!({})).unwrap_err();
     assert!(matches!(error, HubError::BadAccess(_)), "{error:?}");
-    let file = PathBuf::from("/var/wb").join("hub").join("access.json");
+    let file = PathBuf::from("/var/wb/hub").join("access.json");
     assert!(error
         .message()
         .contains(&format!("{} fehlt", file.display())));
