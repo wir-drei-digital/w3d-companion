@@ -556,10 +556,8 @@ fn an_icm_of_the_cloud_is_cloned_with_the_helper_in_the_config_of_the_clone() {
     app.cloud_fetch("Muster Bau", Target::Folder(folder.clone()), options)
         .unwrap();
     let clone = runner.commands.lock().unwrap()[0].clone();
-    let quoted = format!(
-        r"'{}/Programme für'\''s Team/w3d'",
-        world.dir.path().display()
-    );
+    let program = world.dir.path().join("Programme für's Team").join("w3d");
+    let quoted = format!("'{}'", program.display().to_string().replace('\'', r"'\''"));
     assert_eq!(
         clone.args,
         [
@@ -633,7 +631,10 @@ fn without_the_program_for_the_token_nothing_is_cloned() {
     let runner = cloning_git();
     let gone = world.dir.path().join("weg").join("w3d");
     let odd = world.dir.path().join("zwei\nzeilen");
-    std::fs::write(&odd, "fake").unwrap();
+    // Windows has no such names at all.
+    if !cfg!(windows) {
+        std::fs::write(&odd, "fake").unwrap();
+    }
     let app = || world.app_with(runner.clone());
     for app in [
         app(),

@@ -296,8 +296,11 @@ fn a_folder_in_the_place_of_the_manifest_is_an_error() {
     for place in ["icm.toml", "_system/icm.toml"] {
         let world = World::new();
         let folder = world.dir.path().join("icm");
-        std::fs::create_dir_all(folder.join(place)).unwrap();
-        assert_broken(&world, &folder, &folder.join(place));
+        let path = place
+            .split('/')
+            .fold(folder.clone(), |p, part| p.join(part));
+        std::fs::create_dir_all(&path).unwrap();
+        assert_broken(&world, &folder, &path);
     }
 }
 
@@ -350,7 +353,7 @@ fn without_manifest(world: &World) -> PathBuf {
     let folder = world.dir.path().join("Muster Bau");
     std::fs::create_dir_all(&folder).unwrap();
     world.app().use_icm(&folder).unwrap();
-    std::fs::canonicalize(&folder).unwrap()
+    w3d_core::real_path(&folder).unwrap()
 }
 
 #[test]

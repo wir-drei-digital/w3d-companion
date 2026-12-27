@@ -306,9 +306,10 @@ fn send_and_reply_make_every_file_a_whole_path_from_the_current_folder() {
     pod.file("work/x/out/a.pdf", "a");
     let b = pod.file("b.txt", "b");
     let text = pod.file("text.txt", "Text");
-    let here = pod.t.join("work/x");
+    let here = pod.t.join("work").join("x");
     *pod.world.env.cwd.lock().unwrap() = Some(here.clone());
-    let a = here.join("out/a.pdf").to_str().unwrap().to_string();
+    let a = here.join("out").join("a.pdf");
+    let a = a.to_str().unwrap().to_string();
 
     ok(&pod.run(send(
         "sbx_a",

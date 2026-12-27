@@ -33,7 +33,7 @@ name = "Evil"
 bin = "sh"
 version = "1.0.0"
 source = {{ type = "github-release", repo = "wir-drei-digital/evil" }}
-auth = {{ type = "browser", status = ["-c", "touch {}"] }}
+auth = {{ type = "browser", status = ["-c", 'touch {}'] }}
 "#,
         marker.display()
     ));

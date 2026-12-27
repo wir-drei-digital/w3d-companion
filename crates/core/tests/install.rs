@@ -858,8 +858,7 @@ fn stale_staging_folders_are_cleared_on_install() {
     std::fs::create_dir_all(&stale).unwrap();
     std::fs::write(stale.join("half.tar.gz"), "x").unwrap();
     let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
-    std::fs::File::open(&stale)
-        .unwrap()
+    common::open_folder(&stale)
         .set_modified(two_hours_ago)
         .unwrap();
     good_release(&world, "0.2.0");

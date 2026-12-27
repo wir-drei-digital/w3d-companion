@@ -664,6 +664,24 @@ pub fn sidecar(program: &Path, name: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// A folder opened to change its time.
+#[cfg(not(windows))]
+pub fn open_folder(folder: &Path) -> std::fs::File {
+    std::fs::File::open(folder).unwrap()
+}
+
+/// Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS, here with
+/// FILE_WRITE_ATTRIBUTES alone.
+#[cfg(windows)]
+pub fn open_folder(folder: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .access_mode(0x100)
+        .custom_flags(0x0200_0000)
+        .open(folder)
+        .unwrap()
+}
+
 pub fn make_executable(path: &Path) {
     #[cfg(unix)]
     {
