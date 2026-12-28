@@ -23,7 +23,7 @@ const REFUSAL_TIMEOUT: Duration = Duration::from_secs(15);
 pub const UNREACHABLE: &str = "Der Hub ist gerade nicht erreichbar. Versuch es gleich noch einmal.";
 /// The same for a message: it may lie there already, and a second try would
 /// send it twice.
-pub const SEND_OPEN: &str = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh mit w3d message list --sent nach, bevor du sie noch einmal schickst.";
+pub const SEND_OPEN: &str = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh in ein paar Minuten mit w3d message list --sent nach, bevor du sie noch einmal schickst.";
 pub const ODD: &str = "Der Hub antwortet nicht wie erwartet.";
 pub const KEY_REFUSED: &str = "Der Hub nimmt den Schlüssel dieses Pods nicht an.";
 /// A 404 `unknown_tool` without a sentence: like any answer without one.

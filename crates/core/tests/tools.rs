@@ -432,7 +432,7 @@ fn only_a_send_with_files_asks_after_a_broken_connection_whether_the_hub_refuses
         422,
         r#"{"error": {"code": "unknown_run", "message": "Diesen Lauf gibt es in diesem Pod nicht."}}"#,
     );
-    let open = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh mit w3d message list --sent nach, bevor du sie noch einmal schickst.\n";
+    let open = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh in ein paar Minuten mit w3d message list --sent nach, bevor du sie noch einmal schickst.\n";
     pod.offline();
     let whoami = format!("{URL}/pod/v1/tools/whoami");
     pod.world.http.post(&whoami, unauthorized);
