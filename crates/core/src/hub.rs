@@ -1,8 +1,9 @@
 //! The Hub as a program in a sandbox reaches it: the access file the Runner
 //! writes, and one call of a tool at the pod route of the Hub.
+use crate::loopback;
 use crate::ports::{Env, Http, HttpRequest, Secret};
 use crate::App;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,8 +12,13 @@ use std::time::Duration;
 pub const HUB_DIR_DEFAULT: &str = "/var/wb/hub";
 /// This folder marks a sandbox.
 pub const SANDBOX_DIR: &str = "/var/wb";
-/// How long one call of a tool may take.
+/// How long one call of a tool may take, a message with its files included.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long `read_message` may take: the Hub brings the files of the message
+/// into the pod meanwhile and waits up to 30 s for them.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the question may take whether the Hub refuses the key.
+const KEY_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const UNREACHABLE: &str = "Der Hub ist gerade nicht erreichbar. Versuch es gleich noch einmal.";
 pub const ODD: &str = "Der Hub antwortet nicht wie erwartet.";
@@ -174,6 +180,13 @@ pub fn refuse_local(env: &dyn Env, local: Local) -> Option<&'static str> {
     })
 }
 
+/// A file that goes along with a message.
+pub struct FilePart {
+    /// The plain name, without a folder and without a line break.
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 impl App {
     /// One call of a tool of the Hub. In a sandbox at the pod route with the
     /// key of the pod; it never asks the keychain.
@@ -182,28 +195,86 @@ impl App {
         name: &str,
         args: serde_json::Value,
     ) -> Result<serde_json::Value, HubError> {
+        self.hub_tool_with_files(name, args, Vec::new())
+    }
+
+    /// The same with files; only `send_message` takes any.
+    pub fn hub_tool_with_files(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+        files: Vec<FilePart>,
+    ) -> Result<serde_json::Value, HubError> {
         match environment(self.env.as_ref()) {
             Environment::Device => Err(HubError::Refused(ON_DEVICE.into())),
             Environment::Sandbox => {
                 let access = access(self.env.as_ref())?;
-                pod_call(self.http.as_ref(), &access, name, args)
+                let timeout = match name {
+                    "read_message" => READ_TIMEOUT,
+                    _ => CALL_TIMEOUT,
+                };
+                pod_call(self.http.as_ref(), &access, name, args, files, timeout)
             }
         }
     }
 }
 
-/// `POST {url}/pod/v1/tools/{name}` with the key of the pod. No redirect is
-/// followed: the key must not go to another address.
-fn pod_call(http: &dyn Http, access: &Access, name: &str, args: Value) -> Result<Value, HubError> {
-    let body = match args {
+/// `arguments` and `files` as `multipart/form-data`: the content type and the
+/// body. The names go out as they are, only `\` and `"` escaped.
+fn multipart(arguments: &Value, files: Vec<FilePart>) -> Result<(String, Vec<u8>), String> {
+    let boundary = loopback::random()?;
+    let boundary = boundary.expose();
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"arguments\"\r\n\r\n{arguments}\r\n"
+    )
+    .into_bytes();
+    for file in files {
+        let name = file.name.replace('\\', "\\\\").replace('"', "\\\"");
+        let head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        );
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(&file.bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Ok((format!("multipart/form-data; boundary={boundary}"), body))
+}
+
+/// Whether the Hub refuses the key of the pod, asked with a call without files.
+fn key_refused(http: &dyn Http, access: &Access) -> bool {
+    let answer = pod_call(http, access, "whoami", json!({}), Vec::new(), KEY_TIMEOUT);
+    matches!(answer, Err(HubError::Refused(sentence)) if sentence == KEY_REFUSED)
+}
+
+/// `POST {url}/pod/v1/tools/{name}` with the key of the pod: JSON, with files
+/// `multipart/form-data`. No redirect is followed: the key must not go to
+/// another address.
+fn pod_call(
+    http: &dyn Http,
+    access: &Access,
+    name: &str,
+    args: Value,
+    files: Vec<FilePart>,
+    timeout: Duration,
+) -> Result<Value, HubError> {
+    let args = match args {
         Value::Object(map) => {
             Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect())
         }
         other => other,
     };
-    let mut request = HttpRequest::post_json(format!("{}/pod/v1/tools/{name}", access.url), &body)
+    let url = format!("{}/pod/v1/tools/{name}", access.url);
+    let with_files = !files.is_empty();
+    let request = if with_files {
+        let (content_type, body) = multipart(&args, files).map_err(HubError::Unreachable)?;
+        HttpRequest::post(url, &content_type, body)
+    } else {
+        HttpRequest::post_json(url, &args)
+    };
+    let mut request = request
         .header("authorization", format!("Bearer {}", access.key.expose()))
-        .with_timeout(CALL_TIMEOUT);
+        .with_timeout(timeout);
     if let Some(run) = &access.run {
         request = request.header("x-w3d-run", run.clone());
     }
@@ -214,7 +285,16 @@ fn pod_call(http: &dyn Http, access: &Access, name: &str, args: Value) -> Result
     }
     http.ready().map_err(HubError::Unreachable)?;
     let unreachable = || HubError::Unreachable(UNREACHABLE.into());
-    let response = http.send(&request).map_err(|_| unreachable())?;
+    let response = match http.send(&request) {
+        Ok(response) => response,
+        // The Hub refuses a wrong key before it reads the files and may close
+        // the connection while they are still on their way. ureq gives up at
+        // the first write that fails and never reads that answer: ask again.
+        Err(_) if with_files && key_refused(http, access) => {
+            return Err(HubError::Refused(KEY_REFUSED.into()))
+        }
+        Err(_) => return Err(unreachable()),
+    };
     let status = response.status;
     if (200..300).contains(&status) {
         let bytes = response.read_all().map_err(|_| unreachable())?;

@@ -2,15 +2,18 @@
 //! the tools of the Hub and their answer as text, the first three as the program
 //! `hub` showed it.
 use crate::frame::{self, plain, MAIL, MESSAGE, TRIGGER};
-use crate::hub::{self, Environment, HubError, ODD};
+use crate::hub::{self, Environment, FilePart, HubError, ODD};
 use crate::ports::{printable, Env};
 use crate::App;
 use serde_json::{json, Map, Value};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
-pub const MAX_FILES: usize = 10;
-pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// The most `w3d` reads of the files of one message. What a message may hold
+/// the Hub decides and says; this only keeps a huge file out of the memory. It
+/// lies above the limit of the Hub (20 MB) and below the 64 MB up to which the
+/// Hub reads on before it refuses, so that its sentence arrives.
+const MAX_READ: u64 = 32 * 1024 * 1024;
 
 /// The filters of `mail list` and `mail search`.
 #[derive(Debug, Clone, Default)]
@@ -122,13 +125,14 @@ pub struct Done {
     pub stderr: String,
 }
 
-/// The tool and its arguments; `Err` is a wrong call (exit 2) with its sentence.
-pub fn build(
-    env: &dyn Env,
-    request: &Request,
-    stdin: &mut dyn Read,
-) -> Result<(&'static str, Value), String> {
-    build_reading(env, request, &mut Texts::Read(stdin))
+impl Request {
+    /// The paths of the files that go along, as typed.
+    fn files(&self) -> &[String] {
+        match self {
+            Request::MessageSend { files, .. } | Request::MessageReply { files, .. } => files,
+            _ => &[],
+        }
+    }
 }
 
 /// Where the text of `--body-file`, `--text-file` and `--instruction-file`
@@ -139,11 +143,9 @@ enum Texts<'a> {
     Skip,
 }
 
-fn build_reading(
-    env: &dyn Env,
-    request: &Request,
-    stdin: &mut Texts,
-) -> Result<(&'static str, Value), String> {
+/// The tool and its arguments, without the files; `Err` is a wrong call (exit 2)
+/// with its sentence.
+fn build(request: &Request, stdin: &mut Texts) -> Result<(&'static str, Value), String> {
     Ok(match request {
         Request::MailFolders => ("list_folders", json!({})),
         Request::MailList(filters) => ("list_mail", filter_args(filters, Map::new())),
@@ -202,29 +204,13 @@ fn build_reading(
             json!({ "unread": unread.then_some(true), "sent": sent.then_some(true), "limit": limit }),
         ),
         Request::MessageRead { id } => ("read_message", json!({ "id": id })),
-        Request::MessageSend {
-            to,
-            text_file,
-            files,
-        } => {
-            let files = checked_files(env, files)?;
+        Request::MessageSend { to, text_file, .. } => {
             let text = text_of(text_file, stdin)?;
-            (
-                "send_message",
-                json!({ "to": to, "text": text, "files": files }),
-            )
+            ("send_message", json!({ "to": to, "text": text }))
         }
-        Request::MessageReply {
-            id,
-            text_file,
-            files,
-        } => {
-            let files = checked_files(env, files)?;
+        Request::MessageReply { id, text_file, .. } => {
             let text = text_of(text_file, stdin)?;
-            (
-                "send_message",
-                json!({ "in_reply_to": id, "text": text, "files": files }),
-            )
+            ("send_message", json!({ "in_reply_to": id, "text": text }))
         }
         Request::TriggerList => ("list_triggers", json!({})),
         Request::TriggerCreate(new) => ("create_trigger", new_trigger(new, stdin)?),
@@ -377,59 +363,60 @@ fn text_of(path: &str, stdin: &mut Texts) -> Result<String, String> {
     Ok(text)
 }
 
-/// Every file as a whole path from the current folder: the Hub takes only
-/// whole paths and decides about each. A link stays a link.
-fn checked_files(env: &dyn Env, paths: &[String]) -> Result<Option<Vec<String>>, String> {
-    if paths.len() > MAX_FILES {
-        return Err(format!("Höchstens {MAX_FILES} Dateien je Nachricht."));
+/// The files behind `paths`, whole. A link is followed; the name that goes out
+/// is the last part of the path as typed. What the Hub can refuse (number,
+/// size, names) it refuses itself.
+fn read_files(env: &dyn Env, paths: &[String]) -> Result<Vec<FilePart>, String> {
+    let mut left = MAX_READ;
+    let mut files = Vec::new();
+    for typed in paths {
+        let shown = printable(typed);
+        let unreadable = |_: std::io::Error| format!("Die Datei {shown} ist nicht lesbar.");
+        let no_file = || format!("«{shown}» ist keine gewöhnliche Datei und geht nicht mit.");
+        let too_big = || "Die Dateien sind zu gross für eine Nachricht.".to_string();
+        let path = match env.current_dir() {
+            Some(dir) => dir.join(typed),
+            None => typed.into(),
+        };
+        // Before it is opened: opening a device can already do something.
+        if !std::fs::metadata(&path).map_err(unreadable)?.is_file() {
+            return Err(no_file());
+        }
+        let file = open_at_once(&path).map_err(unreadable)?;
+        // Once more, of what is open now: another may have taken its place.
+        let found = file.metadata().map_err(unreadable)?;
+        let name = match Path::new(typed).file_name() {
+            Some(name) if found.is_file() => name.to_string_lossy().into_owned(),
+            _ => return Err(no_file()),
+        };
+        // It would end the line that carries the name to the Hub.
+        if name.contains(['\r', '\n']) {
+            return Err(format!(
+                "Im Namen der Datei «{shown}» steht ein Zeilenumbruch. Benenne sie um."
+            ));
+        }
+        if found.len() > left {
+            return Err(too_big());
+        }
+        // The file may grow meanwhile: one byte more than allowed tells.
+        let mut bytes = Vec::new();
+        file.take(left + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        left = left.checked_sub(bytes.len() as u64).ok_or_else(too_big)?;
+        files.push(FilePart { name, bytes });
     }
-    let whole: Vec<PathBuf> = paths
-        .iter()
-        .map(|p| whole_path(env, Path::new(p)))
-        .collect();
-    // A file missing or unreadable here counts nothing: the Hub says why it refuses.
-    let total: u64 = whole
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum();
-    if total > MAX_BYTES {
-        return Err("Die Dateien sind zusammen grösser als 20 MB.".into());
-    }
-    if whole.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(
-        whole
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect(),
-    ))
+    Ok(files)
 }
 
-/// `path` from the current folder, with `.` and `..` taken away by the letters
-/// alone, as `os.path.abspath` does; no link is resolved.
-fn whole_path(env: &dyn Env, path: &Path) -> PathBuf {
-    let joined = match env.current_dir() {
-        Some(dir) if path.is_relative() => dir.join(path),
-        _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
-    };
-    let mut out = PathBuf::new();
-    for part in joined.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !matches!(
-                    out.components().next_back(),
-                    None | Some(Component::RootDir | Component::Prefix(_))
-                ) {
-                    out.pop();
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
+/// Opens for reading and never waits: a FIFO without a writer would hold up a
+/// plain open for ever.
+fn open_at_once(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    options.open(path)
 }
 
 /// The data of the answer as text; `Err` when the data does not fit (exit 3).
@@ -473,15 +460,19 @@ impl App {
             stderr: format!("{sentence}\n"),
         };
         // On a device the call is refused anyway: read no file and no input.
-        let mut texts = match hub::environment(self.env.as_ref()) {
-            Environment::Device => Texts::Skip,
-            Environment::Sandbox => Texts::Read(stdin),
+        let (mut texts, paths) = match hub::environment(self.env.as_ref()) {
+            Environment::Device => (Texts::Skip, &[][..]),
+            Environment::Sandbox => (Texts::Read(stdin), request.files()),
         };
-        let (name, args) = match build_reading(self.env.as_ref(), request, &mut texts) {
+        let (name, args) = match build(request, &mut texts) {
             Ok(call) => call,
             Err(sentence) => return failed(2, &sentence),
         };
-        let data = match self.hub_tool(name, args) {
+        let files = match read_files(self.env.as_ref(), paths) {
+            Ok(files) => files,
+            Err(sentence) => return failed(2, &sentence),
+        };
+        let data = match self.hub_tool_with_files(name, args, files) {
             Ok(data) => data,
             // The sentence may come from the Hub: no control character reaches
             // the terminal.
@@ -945,6 +936,11 @@ fn show_read(data: &Value) -> Shown {
         // The names are the sender's, so the paths stand inside the frame.
         lines.push(format!("Dateien unter /inbox/{id}/: {}", paths.len()));
     }
+    // The Hub says itself why the files of the message are not there.
+    let files_error = get(data, "files_error")?;
+    if truthy(files_error) {
+        lines.push(plain_of(files_error));
+    }
     let mut written = vec![
         format!("Von: {}", py_str(at(at(data, "from")?, "name")?)),
         format!("An: {}", py_str(at(at(data, "to")?, "name")?)),
@@ -1119,4 +1115,26 @@ fn show_changed(data: &Value, sentence: &str) -> Shown {
         "{sentence}\n{}",
         trigger_block(at(data, "trigger")?)?
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The look before would refuse it: this is the FIFO that takes the place
+    /// of a file after that look.
+    #[test]
+    fn opening_a_fifo_nobody_writes_to_does_not_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fifo");
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a C string that lives through the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(open_at_once(&path).unwrap().metadata().unwrap()));
+        let found = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the open waited");
+        assert!(!found.is_file());
+    }
 }

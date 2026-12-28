@@ -96,7 +96,7 @@ already lies there, and puts `~/.icm/bin` in the path. The window says once what
 | `w3d cloud fetch <workspace> <folder> [--json]` | clones the workspace from its own git remote into an empty or new folder and makes it the current workspace (see [Fetching a workspace](#fetching-a-workspace)) |
 | `w3d mail folders\|list\|search\|read\|mark\|draft\|send` | the mailbox of the sandbox, through the Hub; `send` sends where the Hub allows it and leaves a draft otherwise |
 | `w3d contacts [--json]` | whom the sandbox can reach, with ID and way |
-| `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` takes up to 10 files (20 MB together) |
+| `w3d message list\|read\|send\|reply` | messages to people and agents, the inbox of the sandbox; `send` and `reply` take files with `--file`, up to 10 (20 MB together) |
 | `w3d trigger list\|create\|pause\|resume\|end` | triggers that start the agent of the sandbox at set times, on a mail or on a message (see [Triggers](#triggers)) |
 | `w3d app create\|fetch\|list\|dev\|migration\|check\|look\|publish\|status\|back\|off\|access\|logs` | small web apps the agent builds in its sandbox and publishes for the company (see [Apps](#apps)) |
 | `w3d whoami [--json] [--offline]` | where `w3d` runs, for whom, with which cloud and which workspace |
@@ -131,7 +131,9 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
 
 - In a sandbox `mail`, `contacts`, `message`, `trigger` and `app` call the tools of the Hub at
   `POST {url}/pod/v1/tools/{name}` with the key from the access file of the pod (`$HUB_DIR/access.json`,
-  by default `/var/wb/hub/access.json`). The call follows no redirect and waits 120 s at most.
+  by default `/var/wb/hub/access.json`). The call follows no redirect and waits 120 s at most, `message read` 60 s.
+  `message send --file` and `message reply --file` hand over the content of the files, whatever the agent
+  may read; a link is followed, a folder or a device is refused.
   Content from outside (mails, messages, names, instructions of triggers, logs of apps) comes framed as untrusted. A missing or broken
   access file is exit 3, never a fall-back to the sign-in of a device.
 - In a sandbox the local commands do not hold: `cloud …` as well as `install`, `update`, `login` and

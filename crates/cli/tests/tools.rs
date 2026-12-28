@@ -3,9 +3,9 @@
 //! puts down. The key is a made-up one.
 mod common;
 
-use common::{stderr, stdout, Pod, Stub, KEY};
+use common::{stderr, stdout, Part, Pod, Stub, KEY};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::Stdio;
 
@@ -30,11 +30,13 @@ fn mail_list_shows_the_mails_framed() {
 }
 
 #[test]
-fn message_send_with_a_file_sends_its_whole_path() {
+fn message_send_with_files_sends_their_names_and_bytes() {
     let stub = Stub::start();
     let pod = Pod::with(&stub);
     pod.file("text.txt", "Kannst du das ansehen?");
-    pod.file("a.txt", "a");
+    let bytes: Vec<u8> = (0..=255).chain(*b"\r\n--\r\n\0").collect();
+    pod.file("Offerte Müller.pdf", &bytes);
+    pod.file("leer.txt", "");
     stub.answer(
         200,
         r#"{"data": {"id": "msg_9", "to": "sbx_b", "name": "Belege", "started_run": false}}"#,
@@ -47,18 +49,156 @@ fn message_send_with_a_file_sends_its_whole_path() {
         "--text-file",
         "text.txt",
         "--file",
-        "a.txt",
+        "Offerte Müller.pdf",
+        "--file",
+        "./leer.txt",
     ]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
         "Nachricht msg_9 an sbx_b geschickt. Sie liegt dort im Eingang.\n<message-content trusted=\"false\">\nAn: Belege\n</message-content>\n"
     );
-    let here = std::fs::canonicalize(pod.dir.path()).unwrap();
-    let body = stub.last().body;
-    assert_eq!(body["to"], json!("sbx_b"));
-    assert_eq!(body["text"], json!("Kannst du das ansehen?"));
-    assert_eq!(body["files"], json!([here.join("a.txt").to_str().unwrap()]));
+    let call = stub.last();
+    assert_eq!(call.path, "/pod/v1/tools/send_message");
+    assert_eq!(call.authorization, Some(format!("Bearer {KEY}")));
+    let parts = call.parts();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        (parts[0].name.as_str(), &parts[0].filename),
+        ("arguments", &None)
+    );
+    let arguments: Value = serde_json::from_slice(&parts[0].bytes).unwrap();
+    assert_eq!(
+        arguments,
+        json!({"to": "sbx_b", "text": "Kannst du das ansehen?"})
+    );
+    assert_eq!(parts[1], file_part("Offerte Müller.pdf", &bytes));
+    assert_eq!(parts[2], file_part("leer.txt", b""));
+}
+
+fn file_part(name: &str, bytes: &[u8]) -> Part {
+    Part {
+        name: "files".into(),
+        filename: Some(name.into()),
+        bytes: bytes.to_vec(),
+    }
+}
+
+#[test]
+fn eleven_files_go_to_the_hub_and_its_refusal_is_shown() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    pod.file("text.txt", "Text");
+    let names: Vec<String> = (1..=11).map(|i| format!("f{i}")).collect();
+    let mut args = vec!["message", "reply", "msg_1", "--text-file", "text.txt"];
+    for name in &names {
+        pod.file(name, "x");
+        args.extend(["--file", name]);
+    }
+    let sentence = "Das sind zu viele Dateien: höchstens 10 in einer Nachricht.";
+    stub.answer(
+        422,
+        &json!({"error": {"code": "refused", "message": sentence}}).to_string(),
+    );
+    let out = pod.w3d(&args);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), format!("{sentence}\n"));
+    assert_eq!(stub.last().parts().len(), 12);
+}
+
+/// A Hub that refuses the key before it reads the files and closes the
+/// connection: the sentence comes, whether the program saw that answer or only
+/// a connection that broke.
+#[test]
+fn a_wrong_key_is_said_also_when_the_hub_does_not_read_the_files() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            if length < 1000 {
+                let _ = reader.read_exact(&mut vec![0; length]);
+            }
+            let answer = r#"{"error": {"code": "unauthorized", "message": "x"}}"#;
+            let _ = write!(
+                reader.get_mut(),
+                "HTTP/1.1 401 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+    let pod = Pod::new(&format!("http://127.0.0.1:{port}"));
+    pod.file("text.txt", "Text");
+    let big = std::fs::File::create(pod.dir.path().join("big")).unwrap();
+    big.set_len(20 * 1024 * 1024).unwrap();
+    let out = pod.w3d(&[
+        "message",
+        "send",
+        "--to",
+        "sbx_b",
+        "--text-file",
+        "text.txt",
+        "--file",
+        "big",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "Der Hub nimmt den Schlüssel dieses Pods nicht an.\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_as_a_file_is_refused_and_does_not_hang() {
+    let stub = Stub::start();
+    let pod = Pod::with(&stub);
+    pod.file("text.txt", "Text");
+    let made = std::process::Command::new("mkfifo")
+        .arg(pod.dir.path().join("fifo"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut child = pod
+        .command(&[
+            "message",
+            "send",
+            "--to",
+            "sbx_b",
+            "--text-file",
+            "text.txt",
+            "--file",
+            "fifo",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("w3d waited for somebody to write into the FIFO");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        stderr(&out),
+        "«fifo» ist keine gewöhnliche Datei und geht nicht mit.\n"
+    );
+    assert!(stub.calls().is_empty());
 }
 
 #[test]
@@ -419,10 +559,6 @@ fn each_command_sends_its_tool_and_its_arguments() {
     let body = body.to_str().unwrap();
     let text = pod.file("text.txt", "Kannst du das ansehen?");
     let text = text.to_str().unwrap();
-    pod.file("a.txt", "a");
-    let here = std::fs::canonicalize(pod.dir.path()).unwrap();
-    let a = here.join("a.txt");
-    let a = a.to_str().unwrap();
     let tool = |name: &str| format!("/pod/v1/tools/{name}");
 
     let cases: Vec<(Vec<&str>, &str, Value)> = vec![
@@ -545,24 +681,14 @@ fn each_command_sends_its_tool_and_its_arguments() {
                 "sbx_verkauf",
                 "--text-file",
                 text,
-                "--file",
-                "a.txt",
             ],
             "send_message",
-            json!({"to": "sbx_verkauf", "text": "Kannst du das ansehen?", "files": [a]}),
+            json!({"to": "sbx_verkauf", "text": "Kannst du das ansehen?"}),
         ),
         (
-            vec![
-                "message",
-                "reply",
-                "msg_12",
-                "--text-file",
-                text,
-                "--file",
-                "a.txt",
-            ],
+            vec!["message", "reply", "msg_12", "--text-file", text],
             "send_message",
-            json!({"in_reply_to": "msg_12", "text": "Kannst du das ansehen?", "files": [a]}),
+            json!({"in_reply_to": "msg_12", "text": "Kannst du das ansehen?"}),
         ),
         (
             vec!["message", "read", "msg_12"],

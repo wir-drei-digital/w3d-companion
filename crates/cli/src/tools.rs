@@ -167,7 +167,8 @@ pub struct TextArgs {
     /// Datei mit dem Text, - für die Eingabe.
     #[arg(long)]
     text_file: String,
-    /// Eine Datei mitschicken, bis zehn, zusammen 20 MB, aus /work oder dem Workspace.
+    /// Eine Datei mitschicken, mehrmals für mehrere: bis zehn, zusammen 20 MB.
+    /// Beim Empfänger heisst sie wie hier, ohne den Ordner.
     #[arg(long)]
     file: Vec<String>,
     /// Die Antwort des Hubs als JSON, eine Zeile.

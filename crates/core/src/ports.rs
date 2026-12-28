@@ -41,7 +41,7 @@ pub struct HttpRequest {
     pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    /// JSON body for POST.
+    /// The body of a POST.
     pub body: Option<Vec<u8>>,
     /// The most this one exchange may take; `None` keeps the limits of the
     /// implementation.
@@ -84,11 +84,15 @@ impl HttpRequest {
     }
 
     pub fn post_json(url: impl Into<String>, body: &serde_json::Value) -> Self {
+        Self::post(url, "application/json", body.to_string().into_bytes())
+    }
+
+    pub fn post(url: impl Into<String>, content_type: &str, body: Vec<u8>) -> Self {
         HttpRequest {
             method: Method::Post,
             url: url.into(),
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: Some(body.to_string().into_bytes()),
+            headers: vec![("content-type".into(), content_type.into())],
+            body: Some(body),
             timeout: None,
         }
     }

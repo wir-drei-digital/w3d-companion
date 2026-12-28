@@ -16,7 +16,76 @@ pub struct Call {
     pub authorization: Option<String>,
     pub run: Option<String>,
     pub session: Option<String>,
+    /// The JSON of the body, `null` when it is none.
     pub body: Value,
+    pub content_type: Option<String>,
+    pub raw: Vec<u8>,
+}
+
+/// One part of a `multipart/form-data` body.
+#[derive(Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    pub filename: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+impl Call {
+    /// The parts of a message with files, read as the Hub reads them.
+    pub fn parts(&self) -> Vec<Part> {
+        let content_type = self.content_type.as_deref().expect("a content type");
+        let boundary = content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect(content_type);
+        let first = format!("--{boundary}\r\n");
+        let between = format!("\r\n--{boundary}");
+        let mut rest = self
+            .raw
+            .strip_prefix(first.as_bytes())
+            .expect("the first boundary");
+        let mut parts = Vec::new();
+        loop {
+            let (part, after) = cut(rest, between.as_bytes());
+            let (head, bytes) = cut(part, b"\r\n\r\n");
+            let head = std::str::from_utf8(head).unwrap();
+            let disposition = head
+                .lines()
+                .find_map(|l| l.strip_prefix("Content-Disposition: form-data; "))
+                .expect(head);
+            parts.push(Part {
+                name: quoted(disposition, "name=").expect(head),
+                filename: quoted(disposition, "; filename="),
+                bytes: bytes.to_vec(),
+            });
+            if after == b"--\r\n" {
+                return parts;
+            }
+            rest = after.strip_prefix(b"\r\n").expect("a line break");
+        }
+    }
+}
+
+/// What stands before and after the first `mark`.
+fn cut<'a>(bytes: &'a [u8], mark: &[u8]) -> (&'a [u8], &'a [u8]) {
+    let at = bytes
+        .windows(mark.len())
+        .position(|w| w == mark)
+        .unwrap_or_else(|| panic!("no {:?}", String::from_utf8_lossy(mark)));
+    (&bytes[..at], &bytes[at + mark.len()..])
+}
+
+/// The value in quotation marks after `key`, `\` taken away.
+fn quoted(text: &str, key: &str) -> Option<String> {
+    let (_, rest) = text.split_once(key)?;
+    let mut chars = rest.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            c => out.push(c),
+        }
+    }
 }
 
 /// A status and a body.
@@ -92,6 +161,8 @@ impl Stub {
             run: header("x-w3d-run"),
             session: header("x-w3d-session"),
             body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+            content_type: header("content-type"),
+            raw: body,
         });
         let (status, answer) = of_tool.unwrap_or_else(|| self.answer.lock().unwrap().clone());
         let location = if (300..400).contains(&status) {
@@ -164,7 +235,7 @@ impl Pod {
         self.dir.path().join("home")
     }
 
-    pub fn file(&self, name: &str, content: &str) -> PathBuf {
+    pub fn file(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
         let path = self.dir.path().join(name);
         std::fs::write(&path, content).unwrap();
         path
