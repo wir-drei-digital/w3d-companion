@@ -54,7 +54,8 @@ pub fn challenge(verifier: &str) -> String {
 }
 
 /// 32 bytes from the random source of the system, as base64url (43
-/// characters). For the verifier and for `state`, fresh for every attempt.
+/// characters). For the verifier and for `state`, fresh for every attempt, and
+/// for the boundary of a message with files.
 pub fn random() -> Result<Secret, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;

@@ -132,6 +132,9 @@ when `HUB_DIR` is set or the folder `/var/wb` exists, and on a **device** otherw
 - In a sandbox `mail`, `contacts`, `message`, `trigger` and `app` call the tools of the Hub at
   `POST {url}/pod/v1/tools/{name}` with the key from the access file of the pod (`$HUB_DIR/access.json`,
   by default `/var/wb/hub/access.json`). The call follows no redirect and waits 120 s at most, `message read` 60 s.
+  When a message with files gets no answer, `w3d` asks once more without them whether the Hub refuses the key or
+  the run, 15 s at most. A message without an answer may have arrived all the same: look with `w3d message list --sent`
+  before you send it again.
   `message send --file` and `message reply --file` hand over the content of the files, whatever the agent
   may read; a link is followed, a folder or a device is refused.
   Content from outside (mails, messages, names, instructions of triggers, logs of apps) comes framed as untrusted. A missing or broken

@@ -420,7 +420,7 @@ fn a_folder_or_a_missing_file_exits_2_before_any_call() {
 }
 
 #[test]
-fn only_a_send_with_files_asks_after_a_broken_connection_whether_the_key_is_refused() {
+fn only_a_send_with_files_asks_after_a_broken_connection_whether_the_hub_refuses() {
     let pod = Pod::new();
     let text = pod.file("text.txt", "Text");
     let a = pod.file("a.txt", "a");
@@ -428,7 +428,11 @@ fn only_a_send_with_files_asks_after_a_broken_connection_whether_the_key_is_refu
         401,
         r#"{"error": {"code": "unauthorized", "message": "Der Schlüssel des Pods fehlt oder gilt nicht."}}"#,
     );
-    let unreachable = format!("{}\n", w3d_core::hub::UNREACHABLE);
+    let unknown_run = reply(
+        422,
+        r#"{"error": {"code": "unknown_run", "message": "Diesen Lauf gibt es in diesem Pod nicht."}}"#,
+    );
+    let open = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh mit w3d message list --sent nach, bevor du sie noch einmal schickst.\n";
     pod.offline();
     let whoami = format!("{URL}/pod/v1/tools/whoami");
     pod.world.http.post(&whoami, unauthorized);
@@ -438,13 +442,30 @@ fn only_a_send_with_files_asks_after_a_broken_connection_whether_the_key_is_refu
     assert_eq!(pod.path(), "/pod/v1/tools/whoami");
     assert_eq!(pod.calls(), 2);
 
+    pod.world.http.post(&whoami, unknown_run);
+    let done = pod.run(send("sbx_a", &text, &[&a]));
+    assert_eq!(done.code, 1);
+    assert_eq!(done.stderr, "Diesen Lauf gibt es in diesem Pod nicht.\n");
+    assert_eq!(pod.calls(), 4);
+
     let done = pod.run(send("sbx_a", &text, &[]));
-    assert_eq!((done.code, &done.stderr), (3, &unreachable));
-    assert_eq!(pod.calls(), 3);
+    assert_eq!((done.code, done.stderr.as_str()), (3, open));
+    assert_eq!(pod.calls(), 5);
 
     pod.world.http.post(&whoami, reply(200, r#"{"data": {}}"#));
     let done = pod.run(send("sbx_a", &text, &[&a]));
-    assert_eq!((done.code, &done.stderr), (3, &unreachable));
+    assert_eq!((done.code, done.stderr.as_str()), (3, open));
+    let done = pod.run(reply_to("msg_1", &text, &[]));
+    assert_eq!((done.code, done.stderr.as_str()), (3, open));
+
+    // The Hub took it, only its answer breaks off.
+    pod.answer_with(Reply::Broken {
+        status: 200,
+        body: br#"{"data": {}}"#.to_vec(),
+        after: 5,
+    });
+    let done = pod.run(send("sbx_a", &text, &[&a]));
+    assert_eq!((done.code, done.stderr.as_str()), (3, open));
 }
 
 #[test]
@@ -876,7 +897,7 @@ fn a_file_of_many_gb_or_files_that_are_together_far_too_big_are_not_sent_at_all(
         assert_eq!(done.code, 2);
         assert_eq!(
             done.stderr,
-            "Die Dateien sind zu gross für eine Nachricht.\n"
+            "Die Dateien sind zu gross: höchstens 20 MB zusammen.\n"
         );
     }
     assert_eq!(pod.calls(), 0);

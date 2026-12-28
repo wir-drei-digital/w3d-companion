@@ -6,6 +6,7 @@ use crate::hub::{self, Environment, FilePart, HubError, ODD};
 use crate::ports::{printable, Env};
 use crate::App;
 use serde_json::{json, Map, Value};
+use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::Path;
 
@@ -14,6 +15,8 @@ use std::path::Path;
 /// lies above the limit of the Hub (20 MB) and below the 64 MB up to which the
 /// Hub reads on before it refuses, so that its sentence arrives.
 const MAX_READ: u64 = 32 * 1024 * 1024;
+/// What the Hub says above its own limit.
+const TOO_BIG: &str = "Die Dateien sind zu gross: höchstens 20 MB zusammen.";
 
 /// The filters of `mail list` and `mail search`.
 #[derive(Debug, Clone, Default)]
@@ -371,23 +374,18 @@ fn read_files(env: &dyn Env, paths: &[String]) -> Result<Vec<FilePart>, String> 
     let mut files = Vec::new();
     for typed in paths {
         let shown = printable(typed);
-        let unreadable = |_: std::io::Error| format!("Die Datei {shown} ist nicht lesbar.");
-        let no_file = || format!("«{shown}» ist keine gewöhnliche Datei und geht nicht mit.");
-        let too_big = || "Die Dateien sind zu gross für eine Nachricht.".to_string();
+        let unreadable = |_: std::io::Error| unreadable(&shown);
         let path = match env.current_dir() {
             Some(dir) => dir.join(typed),
             None => typed.into(),
         };
         // Before it is opened: opening a device can already do something.
         if !std::fs::metadata(&path).map_err(unreadable)?.is_file() {
-            return Err(no_file());
+            return Err(no_file(&shown));
         }
-        let file = open_at_once(&path).map_err(unreadable)?;
-        // Once more, of what is open now: another may have taken its place.
-        let found = file.metadata().map_err(unreadable)?;
         let name = match Path::new(typed).file_name() {
-            Some(name) if found.is_file() => name.to_string_lossy().into_owned(),
-            _ => return Err(no_file()),
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => return Err(no_file(&shown)),
         };
         // It would end the line that carries the name to the Hub.
         if name.contains(['\r', '\n']) {
@@ -395,23 +393,53 @@ fn read_files(env: &dyn Env, paths: &[String]) -> Result<Vec<FilePart>, String> 
                 "Im Namen der Datei «{shown}» steht ein Zeilenumbruch. Benenne sie um."
             ));
         }
-        if found.len() > left {
-            return Err(too_big());
-        }
-        // The file may grow meanwhile: one byte more than allowed tells.
-        let mut bytes = Vec::new();
-        file.take(left + 1)
-            .read_to_end(&mut bytes)
-            .map_err(unreadable)?;
-        left = left.checked_sub(bytes.len() as u64).ok_or_else(too_big)?;
+        let file = open_at_once(&path).map_err(unreadable)?;
+        let found = file.metadata().map_err(unreadable)?;
+        let bytes = read_open(&file, &found, left, &shown)?;
+        left -= bytes.len() as u64;
         files.push(FilePart { name, bytes });
     }
     Ok(files)
 }
 
+fn unreadable(shown: &str) -> String {
+    format!("Die Datei {shown} ist nicht lesbar.")
+}
+
+fn no_file(shown: &str) -> String {
+    format!("«{shown}» ist keine gewöhnliche Datei und geht nicht mit.")
+}
+
+/// All of the open `file`, at most `left` bytes. `found` is what it was when it
+/// was opened: a FIFO may have taken the place of the file that was looked at,
+/// and what somebody writes to meanwhile would go out cut or mixed.
+fn read_open(file: &File, found: &Metadata, left: u64, shown: &str) -> Result<Vec<u8>, String> {
+    if !found.is_file() {
+        return Err(no_file(shown));
+    }
+    let mut bytes = Vec::new();
+    if found.len() <= left {
+        // The file may grow meanwhile: one byte more than allowed tells.
+        file.take(left + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unreadable(shown))?;
+    }
+    if found.len().max(bytes.len() as u64) > left {
+        return Err(TOO_BIG.into());
+    }
+    // Not the number of bytes read: files in /proc say they have none.
+    let now = file.metadata().map_err(|_| unreadable(shown))?;
+    if now.len() != found.len() || now.modified().ok() != found.modified().ok() {
+        return Err(format!(
+            "Die Datei {shown} hat sich beim Lesen geändert. Schick sie, wenn niemand mehr in sie schreibt."
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Opens for reading and never waits: a FIFO without a writer would hold up a
 /// plain open for ever.
-fn open_at_once(path: &Path) -> std::io::Result<std::fs::File> {
+fn open_at_once(path: &Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1124,17 +1152,57 @@ mod tests {
     /// The look before would refuse it: this is the FIFO that takes the place
     /// of a file after that look.
     #[test]
-    fn opening_a_fifo_nobody_writes_to_does_not_wait() {
+    fn a_fifo_nobody_writes_to_is_opened_without_waiting_and_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fifo");
         let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
         // SAFETY: `name` is a C string that lives through the call.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tx.send(open_at_once(&path).unwrap().metadata().unwrap()));
-        let found = rx
+        std::thread::spawn(move || tx.send(open_at_once(&path).unwrap()));
+        let file = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the open waited");
-        assert!(!found.is_file());
+        assert_eq!(
+            read_open(&file, &file.metadata().unwrap(), 9, "fifo").unwrap_err(),
+            "«fifo» ist keine gewöhnliche Datei und geht nicht mit."
+        );
+    }
+
+    #[test]
+    fn a_file_somebody_writes_to_while_it_is_read_does_not_go_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let changed =
+            "Die Datei a.txt hat sich beim Lesen geändert. Schick sie, wenn niemand mehr in sie schreibt.";
+        // Opened with six bytes and nine allowed, then it holds `content`.
+        let read = |content: &str| {
+            std::fs::write(&path, "sechs!").unwrap();
+            let file = open_at_once(&path).unwrap();
+            let found = file.metadata().unwrap();
+            if content != "sechs!" {
+                std::fs::write(&path, content).unwrap();
+            }
+            read_open(&file, &found, 9, "a.txt")
+        };
+        assert_eq!(read("sechs!").unwrap(), b"sechs!");
+        assert_eq!(read("vier").unwrap_err(), changed);
+        assert_eq!(read("").unwrap_err(), changed);
+        assert_eq!(read("neun Byte").unwrap_err(), changed);
+        assert_eq!(read("zehn Bytes").unwrap_err(), TOO_BIG);
+    }
+
+    #[test]
+    fn a_file_written_anew_with_the_same_length_does_not_go_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "sechs!").unwrap();
+        let file = open_at_once(&path).unwrap();
+        let found = file.metadata().unwrap();
+        let later = found.modified().unwrap() + std::time::Duration::from_secs(1);
+        let writer = File::options().write(true).open(&path).unwrap();
+        writer.set_modified(later).unwrap();
+        let sentence = read_open(&file, &found, 9, "a.txt").unwrap_err();
+        assert!(sentence.contains("beim Lesen geändert"), "{sentence}");
     }
 }

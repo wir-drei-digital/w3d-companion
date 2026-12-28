@@ -17,10 +17,13 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long `read_message` may take: the Hub brings the files of the message
 /// into the pod meanwhile and waits up to 30 s for them.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long the question may take whether the Hub refuses the key.
-const KEY_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the question may take whether the Hub refuses the key or the run.
+const REFUSAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub const UNREACHABLE: &str = "Der Hub ist gerade nicht erreichbar. Versuch es gleich noch einmal.";
+/// The same for a message: it may lie there already, and a second try would
+/// send it twice.
+pub const SEND_OPEN: &str = "Der Hub hat nicht geantwortet. Ob die Nachricht ankam, ist offen. Sieh mit w3d message list --sent nach, bevor du sie noch einmal schickst.";
 pub const ODD: &str = "Der Hub antwortet nicht wie erwartet.";
 pub const KEY_REFUSED: &str = "Der Hub nimmt den Schlüssel dieses Pods nicht an.";
 /// A 404 `unknown_tool` without a sentence: like any answer without one.
@@ -181,7 +184,7 @@ pub fn refuse_local(env: &dyn Env, local: Local) -> Option<&'static str> {
 }
 
 /// A file that goes along with a message.
-pub struct FilePart {
+pub(crate) struct FilePart {
     /// The plain name, without a folder and without a line break.
     pub name: String,
     pub bytes: Vec<u8>,
@@ -199,7 +202,7 @@ impl App {
     }
 
     /// The same with files; only `send_message` takes any.
-    pub fn hub_tool_with_files(
+    pub(crate) fn hub_tool_with_files(
         &self,
         name: &str,
         args: serde_json::Value,
@@ -241,12 +244,6 @@ fn multipart(arguments: &Value, files: Vec<FilePart>) -> Result<(String, Vec<u8>
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
 
-/// Whether the Hub refuses the key of the pod, asked with a call without files.
-fn key_refused(http: &dyn Http, access: &Access) -> bool {
-    let answer = pod_call(http, access, "whoami", json!({}), Vec::new(), KEY_TIMEOUT);
-    matches!(answer, Err(HubError::Refused(sentence)) if sentence == KEY_REFUSED)
-}
-
 /// `POST {url}/pod/v1/tools/{name}` with the key of the pod: JSON, with files
 /// `multipart/form-data`. No redirect is followed: the key must not go to
 /// another address.
@@ -284,14 +281,32 @@ fn pod_call(
         request = request.header("x-w3d-session", session.clone());
     }
     http.ready().map_err(HubError::Unreachable)?;
-    let unreachable = || HubError::Unreachable(UNREACHABLE.into());
+    let unreachable = || {
+        let sentence = match name {
+            "send_message" => SEND_OPEN,
+            _ => UNREACHABLE,
+        };
+        HubError::Unreachable(sentence.into())
+    };
     let response = match http.send(&request) {
         Ok(response) => response,
-        // The Hub refuses a wrong key before it reads the files and may close
-        // the connection while they are still on their way. ureq gives up at
-        // the first write that fails and never reads that answer: ask again.
-        Err(_) if with_files && key_refused(http, access) => {
-            return Err(HubError::Refused(KEY_REFUSED.into()))
+        // The Hub refuses a wrong key or an unknown run before it reads the
+        // files and may close the connection while they are still on their way.
+        // ureq gives up at the first write that fails and never reads that
+        // answer: ask again, without files.
+        Err(_) if with_files => {
+            let again = pod_call(
+                http,
+                access,
+                "whoami",
+                json!({}),
+                Vec::new(),
+                REFUSAL_TIMEOUT,
+            );
+            return Err(match again {
+                Err(refused @ HubError::Refused(_)) => refused,
+                _ => unreachable(),
+            });
         }
         Err(_) => return Err(unreachable()),
     };
