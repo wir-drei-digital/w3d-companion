@@ -121,8 +121,8 @@ pub enum AppCmd {
         json: bool,
     },
     /// Macht eine App öffentlich oder wieder privat. Das gilt sofort, ohne neue Version.
-    /// Öffentlich heisst: Alle im Internet öffnen ohne Anmeldung die Seiten, die in src/lib/open.ts
-    /// stehen. Jede andere Seite fragt weiter nach der Anmeldung. Frag zuerst die Person.
+    /// Öffentlich heisst: Alle im Internet öffnen die App ohne Anmeldung, ausser auf Seiten, die ihr
+    /// Code als intern hält. Welche das sind, zeigt --json. Frag zuerst die Person.
     #[command(override_usage = "w3d app access [NAME] <public|private> [--json]")]
     Access {
         /// Der Name der App, sonst der aus app.toml, dann public oder private.

@@ -901,19 +901,30 @@ fn off_says_that_the_data_stays() {
 #[test]
 fn access_says_the_address_and_what_is_open() {
     let world = World::new();
-    let with = |access: &str| {
+    let with = |access: &str, note: Option<&str>| {
         let mut app = app();
         app["access"] = json!(access);
+        if let Some(note) = note {
+            app["note"] = json!(note);
+        }
         (200, json!({"data": {"app": app}}))
     };
-    world
-        .stub
-        .on("app_access", &[with("public"), with("private")]);
+    world.stub.on(
+        "app_access",
+        &[
+            with(
+                "public",
+                Some("Ohne Anmeldung offen: 3 Seiten. Intern: 1 Seite."),
+            ),
+            with("private", None),
+            with("public", None),
+        ],
+    );
     let out = world.app(&world.home(), &["access", "ferien", "public"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(
         stdout(&out),
-        format!("Die App «ferien» ist öffentlich: {ADDRESS}\nOhne Anmeldung offen sind nur die Seiten, die in src/lib/open.ts stehen.\n")
+        format!("Die App «ferien» ist öffentlich: {ADDRESS}\nOhne Anmeldung offen: 3 Seiten. Intern: 1 Seite.\n")
     );
     // The name from the app.toml of the repository.
     let out = world.app(&world.clone(), &["access", "private"]);
@@ -928,6 +939,12 @@ fn access_says_the_address_and_what_is_open() {
             json!({"app": "ferien", "access": "private"})
         ]
     );
+    // A Hub that does not read the pages says nothing of them, and the sentence is true without it.
+    let out = world.app(&world.home(), &["access", "ferien", "public"]);
+    assert_eq!(
+        stdout(&out),
+        format!("Die App «ferien» ist öffentlich: {ADDRESS}\nWelche Seiten ohne Anmeldung offen sind, bestimmt der Code der App.\n")
+    );
     for args in [
         &["access"][..],
         &["access", "ferien"][..],
@@ -937,7 +954,7 @@ fn access_says_the_address_and_what_is_open() {
         let out = world.app(&world.home(), args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
-    assert_eq!(world.asked("app_access").len(), 2);
+    assert_eq!(world.asked("app_access").len(), 3);
 }
 
 #[test]
@@ -962,8 +979,7 @@ fn list_and_status_say_who_gets_in() {
     world.stub.on("app_status", &[(200, answer)]);
     let out = world.app(&world.home(), &["status", "ferien"]);
     assert!(
-        stdout(&out)
-            .contains("\nZugang: öffentlich, offen sind nur die Seiten in src/lib/open.ts\n"),
+        stdout(&out).contains("\nZugang: öffentlich\n"),
         "{}",
         stdout(&out)
     );

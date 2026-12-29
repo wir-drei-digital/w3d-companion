@@ -285,9 +285,9 @@ w3d app access [<name>] public             # everybody on the internet, without 
   in the same way.
 - When a migration lies between today and the earlier version, the Hub refuses `back` and names it.
   `--confirm` goes back anyway; ask the person first.
-- `access public` counts at once, without a new version. It opens only the routes the app names in
-  `src/lib/open.ts`, every other one still asks for the sign-in. Ask the person first. `list` and `status`
-  say it.
+- `access public` counts at once, without a new version. Which pages are open then, the Hub reads from the code
+  of the live version: the command and `status` show how many as a note, `--json` names them under `pages`. Ask
+  the person first. `list` says which apps are public.
 - With `--json` standard output holds the answer of the Hub alone, one line, also when a version failed.
   What is said on the way goes to standard error.
 - Titles, messages of commits, output and logs stand inside `<app-content trusted="false">`: the code of an

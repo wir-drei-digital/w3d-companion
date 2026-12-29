@@ -869,8 +869,15 @@ fn show_access(data: &Value) -> Shown {
     let app = at(data, "app")?;
     let name = plain_of(at(app, "name")?);
     let address = plain_of(at(app, "address")?);
+    // What is open says the Hub, which reads the code of the app. One before that says nothing of it.
+    let note = get(app, "note")?;
+    let open = if truthy(note) {
+        plain_of(note)
+    } else {
+        "Welche Seiten ohne Anmeldung offen sind, bestimmt der Code der App.".into()
+    };
     Ok(if is_public(app)?.ok_or(Odd)? {
-        format!("Die App «{name}» ist öffentlich: {address}\nOhne Anmeldung offen sind nur die Seiten, die in src/lib/open.ts stehen.")
+        format!("Die App «{name}» ist öffentlich: {address}\n{open}")
     } else {
         format!("Die App «{name}» ist privat: {address}\nNur wer Zugang hat, kann sie öffnen.")
     })
@@ -930,7 +937,7 @@ fn show_status(data: &Value, with_output: bool) -> Shown {
     }
     if let Some(public) = is_public(app)? {
         lines.push(if public {
-            "Zugang: öffentlich, offen sind nur die Seiten in src/lib/open.ts".into()
+            "Zugang: öffentlich".into()
         } else {
             "Zugang: privat".into()
         });
